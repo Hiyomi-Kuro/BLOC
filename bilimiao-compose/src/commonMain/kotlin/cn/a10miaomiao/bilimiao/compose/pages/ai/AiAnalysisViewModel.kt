@@ -562,7 +562,14 @@ class AiAnalysisViewModel(
      */
     fun saveConversationToKnowledge() {
         val result = _currentResult.value ?: return
-        val action = actions.value.firstOrNull { it.id == result.actionId } ?: return
+        val action = actions.value.firstOrNull { it.id == result.actionId }
+            ?: AiActionButton(
+                id = result.actionId,
+                name = result.actionName,
+                prompt = result.promptSnapshot,
+                sourceScope = result.scope,
+                sortOrder = 0,
+            )
         viewModelScope.launch {
             _saving.value = true
             _saveError.value = ""
