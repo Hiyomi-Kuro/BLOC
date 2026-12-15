@@ -10,6 +10,7 @@ BLOC 是基于 [bilimiao2](https://github.com/10miaomiao/bilimiao2) 源码二次
 - 调试包与发布包使用同一个包名，不再追加 `.dev` 后缀
 - 修复上游 Ktor 网络层重构后 `bilimiao-cover` 未同步适配导致的编译失败
 - 修复 `BiliGRPCHttp` 显式设置 `Transfer-Encoding` 导致 Ktor 抛出 `UnsafeHeaderException`、无法加载视频的问题
+- 使用固定调试签名密钥 `keystore/bloc-debug.jks`，GitHub Actions 每次构建的 `app-debug.apk` 签名一致，可直接覆盖安装
 - 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建/更新 GitHub Release
 
 上游项目地址：<https://github.com/10miaomiao/bilimiao2>
@@ -34,10 +35,13 @@ BLOC 是基于 [bilimiao2](https://github.com/10miaomiao/bilimiao2) 源码二次
 
 - 推送到 `main` 分支或手动触发 `workflow_dispatch` 时运行
 - 执行 `./gradlew :app:assembleFullDebug -Pchannel=Github --no-daemon`
+- 使用固定调试密钥 `keystore/bloc-debug.jks` 签名，并校验 APK 证书 SHA-256 与预期一致
 - 将构建产物命名为 `app-debug.apk` 并上传为 Actions artifact
 - 在 `main` 分支构建成功时自动创建或更新 GitHub Release，附带 `app-debug.apk`
 
 同一版本已有 Release 时会原地更新并覆盖 `app-debug.apk`，不会重复创建新的 Release；首次发布使用的标签格式为 `v<versionName>-debug.<run_number>`。
+
+> 注意：早期调试包使用 GitHub Actions 每次临时生成的 debug keystore 签名，彼此签名不一致，无法直接互相覆盖。切换到固定签名后的首个版本需要先卸载一次旧包；之后所有调试包都使用同一签名，可以直接覆盖安装。
 
 ## 上游源码更新
 

@@ -36,6 +36,17 @@ android {
         }
     }
 
+    signingConfigs {
+        // 固定调试签名，保证每次 CI 构建的 app-debug.apk 签名一致，可以直接覆盖安装。
+        // 该密钥是公开的调试密钥，仅用于 app-debug.apk，不能用于正式发布签名。
+        create("blocDebug") {
+            storeFile = rootProject.file("keystore/bloc-debug.jks")
+            storePassword = "blocdebug"
+            keyAlias = "bloc-debug"
+            keyPassword = "blocdebug"
+        }
+    }
+
     val signingFile = file("signing.properties")
     if (signingFile.exists()) {
         val props = Properties()
@@ -51,6 +62,7 @@ android {
     }
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("blocDebug")
             manifestPlaceholders["channel"] = "Development"
         }
         release {

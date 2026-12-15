@@ -1,9 +1,9 @@
 diff --git a/.github/workflows/android-debug.yml b/.github/workflows/android-debug.yml
 new file mode 100644
-index 0000000..f001ecd
+index 0000000..a144512
 --- /dev/null
 +++ b/.github/workflows/android-debug.yml
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,119 @@
 +name: Build and Release Debug APK
 +
 +on:
@@ -60,6 +60,22 @@ index 0000000..f001ecd
 +          fi
 +          cp "$src" app-debug.apk
 +          ls -lh app-debug.apk
++
++      - name: Verify app-debug.apk signer
++        run: |
++          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
++          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
++          if [ -z "$apksigner" ]; then
++            echo "未找到 apksigner" >&2
++            exit 1
++          fi
++          cert_sha256="$("$apksigner" verify --print-certs app-debug.apk | sed -n 's/^.*certificate SHA-256 digest: //p' | head -n 1)"
++          echo "APK signer SHA-256: $cert_sha256"
++          expected_sha256="a90595d41ab318200f46317bb725a1f5fe97d90326036e49900201915264439d"
++          if [ "$cert_sha256" != "$expected_sha256" ]; then
++            echo "错误：APK 签名与固定调试签名不一致" >&2
++            exit 1
++          fi
 +
 +      - name: Upload app-debug.apk artifact
 +        uses: actions/upload-artifact@v4
@@ -290,10 +306,10 @@ index fcdcc41..7731f42 100644
  /.idea
  .DS_Store
 diff --git a/README.md b/README.md
-index 4399f39..32ae001 100644
+index 4399f39..cdeea8c 100644
 --- a/README.md
 +++ b/README.md
-@@ -1,61 +1,60 @@
+@@ -1,61 +1,64 @@
 -<p align="center">
 -<img width="100px" src="https://10miaomiao.cn/icons/bilimiao_new.png"/>
 -</p>
@@ -367,6 +383,7 @@ index 4399f39..32ae001 100644
 +- 调试包与发布包使用同一个包名，不再追加 `.dev` 后缀
 +- 修复上游 Ktor 网络层重构后 `bilimiao-cover` 未同步适配导致的编译失败
 +- 修复 `BiliGRPCHttp` 显式设置 `Transfer-Encoding` 导致 Ktor 抛出 `UnsafeHeaderException`、无法加载视频的问题
++- 使用固定调试签名密钥 `keystore/bloc-debug.jks`，GitHub Actions 每次构建的 `app-debug.apk` 签名一致，可直接覆盖安装
 +- 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建/更新 GitHub Release
 +
 +上游项目地址：<https://github.com/10miaomiao/bilimiao2>
@@ -391,10 +408,13 @@ index 4399f39..32ae001 100644
 +
 +- 推送到 `main` 分支或手动触发 `workflow_dispatch` 时运行
 +- 执行 `./gradlew :app:assembleFullDebug -Pchannel=Github --no-daemon`
++- 使用固定调试密钥 `keystore/bloc-debug.jks` 签名，并校验 APK 证书 SHA-256 与预期一致
 +- 将构建产物命名为 `app-debug.apk` 并上传为 Actions artifact
 +- 在 `main` 分支构建成功时自动创建或更新 GitHub Release，附带 `app-debug.apk`
 +
 +同一版本已有 Release 时会原地更新并覆盖 `app-debug.apk`，不会重复创建新的 Release；首次发布使用的标签格式为 `v<versionName>-debug.<run_number>`。
++
++> 注意：早期调试包使用 GitHub Actions 每次临时生成的 debug keystore 签名，彼此签名不一致，无法直接互相覆盖。切换到固定签名后的首个版本需要先卸载一次旧包；之后所有调试包都使用同一签名，可以直接覆盖安装。
 +
 +## 上游源码更新
 +
@@ -416,7 +436,7 @@ index 4399f39..32ae001 100644
 +
 +如果上游改动了 BLOC 定制涉及的文件导致补丁冲突，脚本会直接退出且不修改项目文件；此时需要根据冲突更新 `patches/bloc.patch` 后重试。同步完成后，检查差异、本地构建验证，再提交并推送到 `main` 分支触发新的调试包发布。
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 9b1f647..cef88de 100644
+index 9b1f647..b184abb 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -13,11 +13,11 @@ val appVersionName = rootProject.extra["bilimiaoVersionName"] as String
@@ -433,12 +453,31 @@ index 9b1f647..cef88de 100644
          minSdk = 24
          targetSdk = 35
          versionCode = appVersionCode
-@@ -51,8 +51,6 @@ android {
+@@ -36,6 +36,17 @@ android {
+         }
+     }
+ 
++    signingConfigs {
++        // 固定调试签名，保证每次 CI 构建的 app-debug.apk 签名一致，可以直接覆盖安装。
++        // 该密钥是公开的调试密钥，仅用于 app-debug.apk，不能用于正式发布签名。
++        create("blocDebug") {
++            storeFile = rootProject.file("keystore/bloc-debug.jks")
++            storePassword = "blocdebug"
++            keyAlias = "bloc-debug"
++            keyPassword = "blocdebug"
++        }
++    }
++
+     val signingFile = file("signing.properties")
+     if (signingFile.exists()) {
+         val props = Properties()
+@@ -51,8 +62,7 @@ android {
      }
      buildTypes {
          debug {
 -            applicationIdSuffix = ".dev"
 -            resValue("string", "app_name", "bilimiao dev")
++            signingConfig = signingConfigs.getByName("blocDebug")
              manifestPlaceholders["channel"] = "Development"
          }
          release {
@@ -1270,9 +1309,87 @@ index 111352d..71c8b04 100644
          if (res.isSuccess) {
              val data = res.requireData()
              withContext(Dispatchers.Main) {
+diff --git a/gradle.properties b/gradle.properties
+index eec0134..d238b02 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -38,4 +38,4 @@ bilimiao.versionSuffix=
+ # versionCode 是 app 与 desktop-app 共用的单调递增整数，发版时手动 +1。
+ # 它与版本号没有数学关系（历史上 2.5.2=120 / 2.5.2.1 = 121），
+ # 所以不能从 tag 推导，CI 发布时也不会被覆盖。
+-bilimiao.versionCode=124
++bilimiao.versionCode=125
 diff --git a/gradlew b/gradlew
 old mode 100644
 new mode 100755
+diff --git a/keystore/README.md b/keystore/README.md
+new file mode 100644
+index 0000000..f773e3b
+--- /dev/null
++++ b/keystore/README.md
+@@ -0,0 +1,11 @@
++# BLOC 调试签名密钥
++
++`bloc-debug.jks` 是 BLOC 的固定调试签名密钥，参数如下：
++
++- Keystore：`keystore/bloc-debug.jks`
++- Key alias：`bloc-debug`
++- Store password：`blocdebug`
++- Key password：`blocdebug`
++- 证书 SHA-256：`a90595d41ab318200f46317bb725a1f5fe97d90326036e49900201915264439d`
++
++该密钥会提交到公开仓库，仅用于给 `app-debug.apk` 提供固定签名，使 GitHub Actions 每次构建的调试包都能直接覆盖安装旧版本。**不要将它用于正式发布签名，也不要将正式发布密钥提交到仓库。**
+diff --git a/keystore/bloc-debug.jks b/keystore/bloc-debug.jks
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c2dec452011bdf6335f42ac0d3b47424fdc5579
+GIT binary patch
+literal 2236
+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
+Gc<0}+0@^D8
+
+literal 0
+HcmV?d00001
+
 diff --git a/scripts/sync-upstream.sh b/scripts/sync-upstream.sh
 new file mode 100755
 index 0000000..b9817a5
