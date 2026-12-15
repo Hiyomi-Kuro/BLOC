@@ -13,7 +13,7 @@ val appVersionName = rootProject.extra["bilimiaoVersionName"] as String
 val appVersionCode = rootProject.extra["bilimiaoVersionCode"] as Int
 
 android {
-    namespace = "com.a10miaomiao.bilimiao"
+    namespace = "com.android.bloc"
     compileSdk = 37
 
     defaultConfig {

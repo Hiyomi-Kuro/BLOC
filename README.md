@@ -6,7 +6,9 @@ BLOC 是基于 [bilimiao2](https://github.com/10miaomiao/bilimiao2) 源码二次
 
 - 应用名称：`BLOC`
 - 应用包名（applicationId）：`com.android.bloc`
+- app 模块 namespace 与源码包：`com.android.bloc`（入口 Activity/Application 均为 `com.android.bloc.*`）
 - 调试包与发布包使用同一个包名，不再追加 `.dev` 后缀
+- 修复上游 Ktor 网络层重构后 `bilimiao-cover` 未同步适配导致的编译失败
 - 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建 GitHub Release
 
 上游项目地址：<https://github.com/10miaomiao/bilimiao2>
@@ -38,4 +40,20 @@ Release 标签格式：`v<versionName>-debug.<run_number>`。
 
 ## 上游源码更新
 
-上游源码克隆保存在 `.tmp/bilimiao2`（不纳入 Git 版本管理）。上游更新后，用新的上游源码覆盖对应文件，再重新应用本项目的 BLOC 改造（应用名称、`applicationId`、界面品牌文案及 `.github/workflows/android-debug.yml`），最后提交并推送到 `main` 分支触发新的调试包发布。
+上游源码克隆保存在 `.tmp/bilimiao2`（不纳入 Git 版本管理），BLOC 相对上游的全部改造保存在 `patches/bloc.patch`。
+
+上游更新后执行：
+
+```bash
+./scripts/sync-upstream.sh
+git status
+git diff
+```
+
+脚本会：
+
+1. 拉取 `10miaomiao/bilimiao2` 的 `master` 最新提交到 `.tmp/bilimiao2`
+2. 在 `.tmp/upstream-sync` 中展开上游源码并应用 `patches/bloc.patch`
+3. 用应用补丁后的结果更新当前项目（保留 `.git` 和 `.tmp`）
+
+如果上游改动了 BLOC 定制涉及的文件导致补丁冲突，脚本会直接退出且不修改项目文件；此时需要根据冲突更新 `patches/bloc.patch` 后重试。同步完成后，检查差异、本地构建验证，再提交并推送到 `main` 分支触发新的调试包发布。

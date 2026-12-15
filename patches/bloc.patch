@@ -1,0 +1,1330 @@
+diff --git a/.github/workflows/android-debug.yml b/.github/workflows/android-debug.yml
+new file mode 100644
+index 0000000..a20ed76
+--- /dev/null
++++ b/.github/workflows/android-debug.yml
+@@ -0,0 +1,81 @@
++name: Build and Release Debug APK
++
++on:
++  push:
++    branches:
++      - main
++  workflow_dispatch:
++
++permissions:
++  contents: write
++
++concurrency:
++  group: android-debug-${{ github.ref }}
++  cancel-in-progress: false
++
++jobs:
++  build-and-release:
++    runs-on: ubuntu-latest
++    timeout-minutes: 60
++
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v4
++
++      - name: Set up JDK 21
++        uses: actions/setup-java@v4
++        with:
++          java-version: '21'
++          distribution: 'temurin'
++          cache: gradle
++
++      - name: Read version from gradle.properties
++        id: version
++        run: |
++          version_name="$(grep -E '^bilimiao\.versionName=' gradle.properties | cut -d= -f2- | tr -d '\r')"
++          if [ -z "$version_name" ]; then
++            echo "无法从 gradle.properties 读取版本号" >&2
++            exit 1
++          fi
++          echo "name=$version_name" >> "$GITHUB_OUTPUT"
++
++      - name: Grant execute permission for gradlew
++        run: chmod +x gradlew
++
++      - name: Build app-debug.apk
++        run: ./gradlew :app:assembleFullDebug -Pchannel=Github --no-daemon
++
++      - name: Prepare app-debug.apk
++        run: |
++          src="app/build/outputs/apk/full/debug/app-full-debug.apk"
++          if [ ! -f "$src" ]; then
++            echo "未找到调试包：$src" >&2
++            exit 1
++          fi
++          cp "$src" app-debug.apk
++          ls -lh app-debug.apk
++
++      - name: Upload app-debug.apk artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: app-debug
++          path: app-debug.apk
++          if-no-files-found: error
++
++      - name: Create GitHub Release
++        if: github.ref == 'refs/heads/main'
++        uses: softprops/action-gh-release@v2
++        with:
++          tag_name: v${{ steps.version.outputs.name }}-debug.${{ github.run_number }}
++          name: BLOC v${{ steps.version.outputs.name }}-debug.${{ github.run_number }}
++          body: |
++            BLOC Android 调试版自动构建。
++
++            - 版本：`${{ steps.version.outputs.name }}`
++            - 提交：`${{ github.sha }}`
++            - 安装包：`app-debug.apk`
++            - 包名：`com.android.bloc`
++          files: app-debug.apk
++          generate_release_notes: true
++          draft: false
++          prerelease: false
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+deleted file mode 100644
+index 78ff9ea..0000000
+--- a/.github/workflows/release.yml
++++ /dev/null
+@@ -1,164 +0,0 @@
+-name: Release CI
+-
+-# 一次 tag 推送产出 Android APK + 桌面端 MSI，发布到同一个 Release。
+-#
+-# 设计要点：两个构建 job 在各自 runner 上并行跑，只负责产出入库（upload-artifact）；
+-# 最后由 release job 等两者都成功后统一下载并一次性创建 Release。
+-# 好处是 Release 一旦出现就是完整的，且不存在两个 job 并发创建同一个 Release 的竞态
+-# （并发时后到的那个会收到 422 already_exists）；任一构建失败则整个 Release 不会发布。
+-
+-on:
+-  push:
+-    # Sequence of patterns matched against refs/tags
+-    tags:
+-      - "2.*" # Push events to matching 2.*, i.e. 2.0, 2.1.3
+-  # 手动触发：只构建并上传产物，不创建 Release（用于验证 CI 配置是否可用）
+-  workflow_dispatch:
+-
+-permissions:
+-  contents: write
+-
+-jobs:
+-
+-  # Android 端：ubuntu 上用 Gradle 产出 full / foss 两个 APK
+-  android:
+-    runs-on: ubuntu-latest
+-
+-    steps:
+-    - uses: actions/checkout@v4
+-    - name: set up JDK 21
+-      uses: actions/setup-java@v4
+-      with:
+-        # Gradle 9.5 + AGP 9.1 的 daemon 需要 JDK 21（见 gradle/gradle-daemon-jvm.properties）
+-        # 用 21 可以让 Gradle 直接复用该 JDK，避免在 CI 上再下载一份
+-        java-version: '21'
+-        distribution: 'temurin'
+-        cache: gradle
+-    - name: Generate signing.properties
+-      run: |
+-        rm -rf 10miaomiao.jks
+-        ${{ secrets.BASH_DOWNLOAD_JKS }}
+-        echo "KEYSTORE_FILE = ${{github.workspace}}/10miaomiao.jks" > app/signing.properties
+-        echo "KEYSTORE_PASSWORD = ${{ secrets.KEYSTORE_PASSWORD }}" >> app/signing.properties
+-        echo "KEY_ALIAS = ${{ secrets.KEY_ALIAS }}" >> app/signing.properties
+-        echo "KEY_PASSWORD = ${{ secrets.KEY_PASSWORD }}" >> app/signing.properties
+-    - name: Grant execute permission for gradlew
+-      run: chmod +x gradlew
+-    - name: Resolve version from tag
+-      # tag 是发布时的版本事实来源：2.5.2 → "2.5.2"；2.5.2-beta → "2.5.2 beta"
+-      # versionCode 无法从 tag 推导（是独立的递增序号），仍由 gradle.properties 维护。
+-      # 手动触发时不设置该变量，沿用 gradle.properties 里的版本号。
+-      if: github.event_name == 'push'
+-      run: |
+-        tag="${GITHUB_REF_NAME}"
+-        case "$tag" in
+-          *-*) echo "GRADLE_VERSION_ARGS=-Pbilimiao.versionName=${tag%%-*} -Pbilimiao.versionSuffix=${tag#*-}" >> "$GITHUB_ENV" ;;
+-          *)   echo "GRADLE_VERSION_ARGS=-Pbilimiao.versionName=$tag -Pbilimiao.versionSuffix=" >> "$GITHUB_ENV" ;;
+-        esac
+-    - name: Build with Gradle
+-      run: ./gradlew $GRADLE_VERSION_ARGS -Pchannel=Github app:assembleFullRelease app:assembleFossRelease
+-    - name: Collect apk
+-      run: |
+-        mkdir -p release
+-        mv app/build/outputs/apk/full/release/app-full-release.apk release/bilimiao-github-${{ github.ref_name }}.apk
+-        mv app/build/outputs/apk/foss/release/app-foss-release.apk release/bilimiao-foss-${{ github.ref_name }}.apk
+-    - name: Upload apk artifacts
+-      uses: actions/upload-artifact@v4
+-      with:
+-        name: bilimiao-android-${{ github.ref_name }}
+-        path: release/*.apk
+-        if-no-files-found: error
+-
+-  # 桌面端：目前只支持 Windows。desktop-app 依赖 mediamp-mpv-runtime-windows-x64，
+-  # 并排除了 macOS 的 Skiko 运行时，因此只能在 Windows runner 上打 MSI。
+-  # windows-latest 镜像已自带 WiX Toolset 3.14.1 与 android-37 平台（KMP 模块依赖 AGP）。
+-  desktop:
+-    runs-on: windows-latest
+-
+-    steps:
+-    - uses: actions/checkout@v4
+-    - name: set up JDK 21
+-      uses: actions/setup-java@v4
+-      with:
+-        java-version: '21'
+-        distribution: 'temurin'
+-        cache: gradle
+-    - name: Resolve version from tag
+-      # 与 android job 同样的规则，保证两端版本号一致
+-      if: github.event_name == 'push'
+-      run: |
+-        $tag = "${{ github.ref_name }}"
+-        if ($tag -match '^([^-]+)-(.+)$') {
+-          $versionName = $Matches[1]
+-          $versionSuffix = $Matches[2]
+-        } else {
+-          $versionName = $tag
+-          $versionSuffix = ''
+-        }
+-        "BILIMIAO_VERSION_NAME=$versionName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+-        "BILIMIAO_VERSION_SUFFIX=$versionSuffix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+-    - name: Build msi and zip with Gradle
+-      run: |
+-        # PowerShell 不会对字符串变量做分词，必须用数组 splatting 传多个 -P 参数
+-        $gradleArgs = @()
+-        if ($env:BILIMIAO_VERSION_NAME) {
+-          $gradleArgs += "-Pbilimiao.versionName=$env:BILIMIAO_VERSION_NAME"
+-          $gradleArgs += "-Pbilimiao.versionSuffix=$env:BILIMIAO_VERSION_SUFFIX"
+-        }
+-        # createDistributable 产出免安装目录（build/compose/binaries/main/app/bilimiao），
+-        # 它同时也是 packageMsi 的依赖；这里显式列出，以免将来依赖关系变化时拿不到该目录。
+-        .\gradlew.bat @gradleArgs :desktop-app:packageMsi :desktop-app:createDistributable
+-    - name: Collect msi and zip
+-      run: |
+-        $releaseDir = "${{ github.workspace }}\release"
+-        New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+-
+-        $msi = Get-ChildItem -Path "desktop-app\build\compose\binaries\main\msi\*.msi" | Select-Object -First 1
+-        Move-Item -Force -Path $msi.FullName -Destination "$releaseDir\bilimiao-windows-${{ github.ref_name }}.msi"
+-
+-        # 免安装 zip。Compose Desktop 没有内置 zip target（TargetFormat 只有 Msi/Dmg/Deb 等），
+-        # 只能对 createDistributable 的输出目录自己压缩。
+-        # includeBaseDirectory=false 让 zip 根目录直接是 bilimiao.exe / app / runtime，解压即用。
+-        # 注意输出必须落在 release 目录，不能落在被压缩的目录内部，否则 zip 会把自己套进去。
+-        $distDir = "desktop-app\build\compose\binaries\main\app\bilimiao"
+-        if (-not (Test-Path $distDir)) { throw "未找到免安装目录：$distDir" }
+-        # ZipFile 在 PowerShell 7（CI 默认 shell）已内置，无需加载程序集；
+-        # 这行只为兼容 Windows PowerShell 5.1，加载失败不影响 pwsh 7，故静默忽略。
+-        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+-        [System.IO.Compression.ZipFile]::CreateFromDirectory(
+-          (Resolve-Path $distDir).Path,
+-          "$releaseDir\bilimiao-windows-${{ github.ref_name }}.zip",
+-          [System.IO.Compression.CompressionLevel]::Optimal,
+-          $false
+-        )
+-    - name: Upload desktop artifacts
+-      uses: actions/upload-artifact@v4
+-      with:
+-        name: bilimiao-desktop-${{ github.ref_name }}
+-        path: release/*
+-        if-no-files-found: error
+-
+-  # 发布：等两个构建都成功后才运行，集中下载产物并一次性创建 Release
+-  release:
+-    needs: [android, desktop]
+-    runs-on: ubuntu-latest
+-
+-    steps:
+-    - name: Download build artifacts
+-      # 不带 name 表示下载本 run 的全部 artifact；merge-multiple 把它们合并到同一目录
+-      uses: actions/download-artifact@v4
+-      with:
+-        path: release
+-        merge-multiple: true
+-    - name: List files to be released
+-      # 手动触发时也会执行到这里，方便核对产物是否齐全
+-      run: ls -lh release
+-    - name: Upload binaries to release
+-      # 仅 tag 推送时发布 Release，手动触发只做构建验证
+-      if: github.event_name == 'push'
+-      uses: softprops/action-gh-release@v2
+-      with:
+-        tag_name: ${{ github.ref_name }}
+-        name: bilimiao ${{ github.ref_name }}
+-        body: ""
+-        files: release/*
+diff --git a/.gitignore b/.gitignore
+index fcdcc41..7731f42 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,5 +1,7 @@
+ *.iml
+ .gradle
++/.tmp/
++/app-debug.apk
+ /local.properties
+ /.idea
+ .DS_Store
+diff --git a/README.md b/README.md
+index 4399f39..2b5b73b 100644
+--- a/README.md
++++ b/README.md
+@@ -1,61 +1,59 @@
+-<p align="center">
+-<img width="100px" src="https://10miaomiao.cn/icons/bilimiao_new.png"/>
+-</p>
+-
+-<div align="center">
+-
+-# bilimiao（哔哩喵~）
+-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/10miaomiao/bilimiao2)](https://github.com/10miaomiao/bilimiao2/releases)  ![GitHub All Releases](https://img.shields.io/github/downloads/10miaomiao/bilimiao2/total) ![GitHub stars](https://img.shields.io/github/stars/10miaomiao/bilimiao2?style=flat) ![GitHub forks](https://img.shields.io/github/forks/10miaomiao/bilimiao2)
+-
+-</div>
+-
+-<div align="center">
+-
+-[更新日志](CHANGELOG.md)
+-&bull;
+-[QQ频道交流](https://pd.qq.com/s/hn9hmg)
+-
+-</div>
+-
+-### 关于本项目
+-bilimiao原为哔哩哔哩时光机，原始功能主要为查看各个分区在每个时间段的热门视频列表，具体用法详见 [bilimiao时光机使用方法](doc/时光机.md)，后经不断改进，功能不断完善，形成了一款安卓上的[哔哩哔哩](https://www.bilibili.com/)的第三方APP。
+-
+-本项目已完成 Kotlin 多平台（KMP）改造，界面使用 Compose Multiplatform（Jetpack Compose）编写。
+-
+-### 下载及使用
+-#### 下载
+-1. 从[10miaomiao.cn](https://10miaomiao.cn/project/1)下载
+-2. 从[GithubRelease](https://github.com/10miaomiao/bilimiao2/releases)下载
+-3. 从[GiteeRelease](https://gitee.com/10miaomiao/bilimiao2/releases)下载
+-
+-[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on-zh-hans.png"
+-    alt="下载应用请到 F-Droid"
+-    height="80">](https://f-droid.org/packages/com.a10miaomiao.bilimiao)
+-
+-#### 使用说明
+-1. [手表使用说明](doc/手表使用说明.md)
+-2. [时光机](doc/时光机.md)
+-3. [列表屏蔽关键字及up主屏蔽](doc/列表屏蔽关键字及up主屏蔽.md)
+-4. [区域限制-代理服务器设置](doc/区域限制-代理服务器设置.md)
+-
+-### 感谢以下开源项目
+-* [bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)
+-* [BiliRoaming](https://github.com/yujincheng08/BiliRoaming)
+-* [Jetpack Compose](https://developer.android.com/jetpack/compose)
+-* [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)
+-* [Kodein-DI](https://github.com/Kodein-Framework/Kodein-DI)
+-* [mediamp](https://github.com/open-ani/mediamp)
+-* [DanmakuFlameMaster](https://github.com/bilibili/DanmakuFlameMaster)
+-* [pbandk](https://github.com/streem/pbandk)
+-* [Coil](https://github.com/coil-kt/coil)
+-* [MaterialKolor](https://github.com/jordond/MaterialKolor)
+-* [qrose](https://github.com/alexzhirkevich/qrose)
+-* [ComposePreference](https://github.com/zhanghai/ComposePreference)
+-* [Reorderable](https://github.com/Calvin-LL/Reorderable)
+-* [scale](https://github.com/jvziyaoyao/scale)
+-* [svg-to-compose](https://github.com/DevSrSouza/svg-to-compose)
+-
+-
+-### 关于我
+-* 个人网站 [10喵喵](https://10miaomiao.cn/)
+-* B站 [10喵喵](https://space.bilibili.com/6789810/)
++# BLOC
++
++BLOC 是基于 [bilimiao2](https://github.com/10miaomiao/bilimiao2) 源码二次改造的 Android 第三方哔哩哔哩客户端。
++
++## BLOC 改造内容
++
++- 应用名称：`BLOC`
++- 应用包名（applicationId）：`com.android.bloc`
++- app 模块 namespace 与源码包：`com.android.bloc`（入口 Activity/Application 均为 `com.android.bloc.*`）
++- 调试包与发布包使用同一个包名，不再追加 `.dev` 后缀
++- 修复上游 Ktor 网络层重构后 `bilimiao-cover` 未同步适配导致的编译失败
++- 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建 GitHub Release
++
++上游项目地址：<https://github.com/10miaomiao/bilimiao2>
++
++## 本地构建
++
++需要 JDK 21 和 Android SDK（compileSdk 37）。
++
++```bash
++# 完整版调试包（含百度统计、极验验证、AV1 解码器）
++./gradlew :app:assembleFullDebug
++
++# 开源版调试包
++./gradlew :app:assembleFossDebug
++```
++
++完整版调试包输出路径：`app/build/outputs/apk/full/debug/app-full-debug.apk`。
++
++## GitHub Actions
++
++工作流位于 `.github/workflows/android-debug.yml`：
++
++- 推送到 `main` 分支或手动触发 `workflow_dispatch` 时运行
++- 执行 `./gradlew :app:assembleFullDebug -Pchannel=Github --no-daemon`
++- 将构建产物命名为 `app-debug.apk` 并上传为 Actions artifact
++- 在 `main` 分支构建成功时自动创建 GitHub Release，附带 `app-debug.apk`
++
++Release 标签格式：`v<versionName>-debug.<run_number>`。
++
++## 上游源码更新
++
++上游源码克隆保存在 `.tmp/bilimiao2`（不纳入 Git 版本管理），BLOC 相对上游的全部改造保存在 `patches/bloc.patch`。
++
++上游更新后执行：
++
++```bash
++./scripts/sync-upstream.sh
++git status
++git diff
++```
++
++脚本会：
++
++1. 拉取 `10miaomiao/bilimiao2` 的 `master` 最新提交到 `.tmp/bilimiao2`
++2. 在 `.tmp/upstream-sync` 中展开上游源码并应用 `patches/bloc.patch`
++3. 用应用补丁后的结果更新当前项目（保留 `.git` 和 `.tmp`）
++
++如果上游改动了 BLOC 定制涉及的文件导致补丁冲突，脚本会直接退出且不修改项目文件；此时需要根据冲突更新 `patches/bloc.patch` 后重试。同步完成后，检查差异、本地构建验证，再提交并推送到 `main` 分支触发新的调试包发布。
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 9b1f647..cef88de 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -13,11 +13,11 @@ val appVersionName = rootProject.extra["bilimiaoVersionName"] as String
+ val appVersionCode = rootProject.extra["bilimiaoVersionCode"] as Int
+ 
+ android {
+-    namespace = "com.a10miaomiao.bilimiao"
++    namespace = "com.android.bloc"
+     compileSdk = 37
+ 
+     defaultConfig {
+-        applicationId = "com.a10miaomiao.bilimiao"
++        applicationId = "com.android.bloc"
+         minSdk = 24
+         targetSdk = 35
+         versionCode = appVersionCode
+@@ -51,8 +51,6 @@ android {
+     }
+     buildTypes {
+         debug {
+-            applicationIdSuffix = ".dev"
+-            resValue("string", "app_name", "bilimiao dev")
+             manifestPlaceholders["channel"] = "Development"
+         }
+         release {
+diff --git a/app/src/androidTest/java/com/a10miaomiao/bilimiao/ExampleInstrumentedTest.kt b/app/src/androidTest/java/com/android/bloc/ExampleInstrumentedTest.kt
+similarity index 84%
+rename from app/src/androidTest/java/com/a10miaomiao/bilimiao/ExampleInstrumentedTest.kt
+rename to app/src/androidTest/java/com/android/bloc/ExampleInstrumentedTest.kt
+index 8a24ca1..f62588c 100644
+--- a/app/src/androidTest/java/com/a10miaomiao/bilimiao/ExampleInstrumentedTest.kt
++++ b/app/src/androidTest/java/com/android/bloc/ExampleInstrumentedTest.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao
++package com.android.bloc
+ 
+ import androidx.test.platform.app.InstrumentationRegistry
+ import androidx.test.ext.junit.runners.AndroidJUnit4
+@@ -19,6 +19,6 @@ class ExampleInstrumentedTest {
+     fun useAppContext() {
+         // Context of the app under test.
+         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
+-        assertEquals("com.a10miaomiao.bilimiao", appContext.packageName)
++        assertEquals("com.android.bloc", appContext.packageName)
+     }
+ }
+\ No newline at end of file
+diff --git a/app/src/foss/java/com/a10miaomiao/bilimiao/activity/GeetestValidatorActivity.kt b/app/src/foss/java/com/android/bloc/activity/GeetestValidatorActivity.kt
+similarity index 96%
+rename from app/src/foss/java/com/a10miaomiao/bilimiao/activity/GeetestValidatorActivity.kt
+rename to app/src/foss/java/com/android/bloc/activity/GeetestValidatorActivity.kt
+index b454463..fb36ca7 100644
+--- a/app/src/foss/java/com/a10miaomiao/bilimiao/activity/GeetestValidatorActivity.kt
++++ b/app/src/foss/java/com/android/bloc/activity/GeetestValidatorActivity.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.activity
++package com.android.bloc.activity
+ 
+ import android.app.Activity
+ import android.content.Intent
+@@ -10,8 +10,8 @@ import android.webkit.WebView
+ import android.widget.LinearLayout
+ import androidx.appcompat.app.AppCompatActivity
+ import androidx.lifecycle.lifecycleScope
+-import com.a10miaomiao.bilimiao.R
+-import com.a10miaomiao.bilimiao.comm.delegate.theme.ThemeDelegate
++import com.android.bloc.R
++import com.android.bloc.comm.delegate.theme.ThemeDelegate
+ import com.a10miaomiao.bilimiao.comm.utils.BiliGeetestUtil
+ import com.google.android.material.appbar.MaterialToolbar
+ import kotlinx.coroutines.launch
+diff --git a/app/src/foss/java/com/a10miaomiao/bilimiao/comm/BiliGeetestUtilImpl.kt b/app/src/foss/java/com/android/bloc/comm/BiliGeetestUtilImpl.kt
+similarity index 91%
+rename from app/src/foss/java/com/a10miaomiao/bilimiao/comm/BiliGeetestUtilImpl.kt
+rename to app/src/foss/java/com/android/bloc/comm/BiliGeetestUtilImpl.kt
+index 6751a34..f34c740 100644
+--- a/app/src/foss/java/com/a10miaomiao/bilimiao/comm/BiliGeetestUtilImpl.kt
++++ b/app/src/foss/java/com/android/bloc/comm/BiliGeetestUtilImpl.kt
+@@ -1,10 +1,10 @@
+-package com.a10miaomiao.bilimiao.comm
++package com.android.bloc.comm
+ 
+ import android.app.Activity
+ import androidx.lifecycle.DefaultLifecycleObserver
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.coroutineScope
+-import com.a10miaomiao.bilimiao.activity.GeetestValidatorActivity
++import com.android.bloc.activity.GeetestValidatorActivity
+ import com.a10miaomiao.bilimiao.comm.utils.BiliGeetestUtil
+ import kotlinx.coroutines.launch
+ import org.json.JSONObject
+diff --git a/app/src/foss/java/com/a10miaomiao/bilimiao/comm/BilimiaoStatService.kt b/app/src/foss/java/com/android/bloc/comm/BilimiaoStatService.kt
+similarity index 90%
+rename from app/src/foss/java/com/a10miaomiao/bilimiao/comm/BilimiaoStatService.kt
+rename to app/src/foss/java/com/android/bloc/comm/BilimiaoStatService.kt
+index 44b6b37..289581a 100644
+--- a/app/src/foss/java/com/a10miaomiao/bilimiao/comm/BilimiaoStatService.kt
++++ b/app/src/foss/java/com/android/bloc/comm/BilimiaoStatService.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm
++package com.android.bloc.comm
+ 
+ import android.app.Activity
+ import android.content.Context
+diff --git a/app/src/full/java/com/a10miaomiao/bilimiao/comm/BiliGeetestUtilImpl.kt b/app/src/full/java/com/android/bloc/comm/BiliGeetestUtilImpl.kt
+similarity index 99%
+rename from app/src/full/java/com/a10miaomiao/bilimiao/comm/BiliGeetestUtilImpl.kt
+rename to app/src/full/java/com/android/bloc/comm/BiliGeetestUtilImpl.kt
+index b9982a5..2b7b932 100644
+--- a/app/src/full/java/com/a10miaomiao/bilimiao/comm/BiliGeetestUtilImpl.kt
++++ b/app/src/full/java/com/android/bloc/comm/BiliGeetestUtilImpl.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm
++package com.android.bloc.comm
+ 
+ import android.app.Activity
+ import android.util.Log
+diff --git a/app/src/full/java/com/a10miaomiao/bilimiao/comm/BilimiaoStatService.kt b/app/src/full/java/com/android/bloc/comm/BilimiaoStatService.kt
+similarity index 94%
+rename from app/src/full/java/com/a10miaomiao/bilimiao/comm/BilimiaoStatService.kt
+rename to app/src/full/java/com/android/bloc/comm/BilimiaoStatService.kt
+index 8ec8820..92e730e 100644
+--- a/app/src/full/java/com/a10miaomiao/bilimiao/comm/BilimiaoStatService.kt
++++ b/app/src/full/java/com/android/bloc/comm/BilimiaoStatService.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm
++package com.android.bloc.comm
+ 
+ import android.app.Activity
+ import android.content.Context
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/AppCrashHandler.kt b/app/src/main/java/com/android/bloc/AppCrashHandler.kt
+similarity index 96%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/AppCrashHandler.kt
+rename to app/src/main/java/com/android/bloc/AppCrashHandler.kt
+index f17d0e5..5f0bf12 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/AppCrashHandler.kt
++++ b/app/src/main/java/com/android/bloc/AppCrashHandler.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao
++package com.android.bloc
+ 
+ import android.content.Context
+ import android.content.Intent
+@@ -8,8 +8,8 @@ import android.os.Build
+ import android.os.Looper
+ import android.widget.Toast
+ import androidx.core.content.pm.PackageInfoCompat
+-import com.a10miaomiao.bilimiao.activity.LogViewerActivity
+-import com.a10miaomiao.bilimiao.comm.BilimiaoStatService
++import com.android.bloc.activity.LogViewerActivity
++import com.android.bloc.comm.BilimiaoStatService
+ import com.a10miaomiao.bilimiao.comm.utils.miaoLogger
+ import java.text.SimpleDateFormat
+ import java.util.*
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/Bilimiao.kt b/app/src/main/java/com/android/bloc/Bilimiao.kt
+similarity index 87%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/Bilimiao.kt
+rename to app/src/main/java/com/android/bloc/Bilimiao.kt
+index a556f9c..bfc9630 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/Bilimiao.kt
++++ b/app/src/main/java/com/android/bloc/Bilimiao.kt
+@@ -1,15 +1,15 @@
+-package com.a10miaomiao.bilimiao
++package com.android.bloc
+ 
+ import android.app.Application
+ import androidx.appcompat.app.AppCompatDelegate
+ import com.a10miaomiao.bilimiao.comm.BilimiaoCommApp
+-import com.a10miaomiao.bilimiao.comm.delegate.theme.ThemeDelegate
++import com.android.bloc.comm.delegate.theme.ThemeDelegate
+ 
+ 
+ class Bilimiao: Application() {
+ 
+     companion object {
+-        const val APP_NAME = "bilimiao"
++        const val APP_NAME = "BLOC"
+         lateinit var app: Bilimiao
+         lateinit var commApp: BilimiaoCommApp
+     }
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/MainActivity.kt b/app/src/main/java/com/android/bloc/MainActivity.kt
+similarity index 97%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/MainActivity.kt
+rename to app/src/main/java/com/android/bloc/MainActivity.kt
+index 3b7763a..c7250cb 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/MainActivity.kt
++++ b/app/src/main/java/com/android/bloc/MainActivity.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao
++package com.android.bloc
+ 
+ import android.Manifest
+ import android.app.Activity
+@@ -51,17 +51,17 @@ import cn.a10miaomiao.bilimiao.compose.common.back.AppBackHandler
+ import cn.a10miaomiao.bilimiao.compose.common.emitter.SharedFlowEmitter
+ import cn.a10miaomiao.bilimiao.compose.common.mypage.PageConfigState
+ import cn.a10miaomiao.bilimiao.compose.components.player.BiliVideoScaffold
+-import com.a10miaomiao.bilimiao.comm.BiliGeetestUtilImpl
+-import com.a10miaomiao.bilimiao.comm.BilimiaoStatService
++import com.android.bloc.comm.BiliGeetestUtilImpl
++import com.android.bloc.comm.BilimiaoStatService
+ import com.a10miaomiao.bilimiao.comm.datastore.SettingConstants
+ import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
+ import com.a10miaomiao.bilimiao.comm.delegate.player.BasePlayerDelegate
+ import com.a10miaomiao.bilimiao.comm.delegate.player.PlayerDelegateImpl
+-import com.a10miaomiao.bilimiao.comm.delegate.theme.ThemeDelegate
+-import com.a10miaomiao.bilimiao.comm.navigation.openBottomSheet
+-import com.a10miaomiao.bilimiao.comm.scanner.BilimiaoScanner
++import com.android.bloc.comm.delegate.theme.ThemeDelegate
++import com.android.bloc.comm.navigation.openBottomSheet
++import com.android.bloc.comm.scanner.BilimiaoScanner
+ import com.a10miaomiao.bilimiao.comm.utils.BiliGeetestUtil
+-import com.a10miaomiao.bilimiao.comm.utils.ScreenDpiUtil
++import com.android.bloc.comm.utils.ScreenDpiUtil
+ import cn.a10miaomiao.bilimiao.compose.common.auth.GeetestVerifier
+ import cn.a10miaomiao.bilimiao.compose.common.auth.GeetestVerifierAndroid
+ import cn.a10miaomiao.bilimiao.compose.common.proxy.ProxyRepository
+@@ -75,10 +75,10 @@ import cn.a10miaomiao.bilimiao.compose.common.download.DownloadManager
+ import cn.a10miaomiao.bilimiao.compose.common.download.DownloadManagerAndroid
+ import cn.a10miaomiao.bilimiao.compose.platform.AndroidPlatformContext as ComposePlatformContext
+ import cn.a10miaomiao.bilimiao.cover.CoverActivity
+-import com.a10miaomiao.bilimiao.activity.DensitySettingLauncherAndroid
+-import com.a10miaomiao.bilimiao.config.config
+-import com.a10miaomiao.bilimiao.service.PlaybackService
+-import com.a10miaomiao.bilimiao.store.Store
++import com.android.bloc.activity.DensitySettingLauncherAndroid
++import com.android.bloc.config.config
++import com.android.bloc.service.PlaybackService
++import com.android.bloc.store.Store
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder
+ import com.google.common.util.concurrent.ListenableFuture
+ import com.google.common.util.concurrent.MoreExecutors
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/activity/BilimiaoActivityTheme.kt b/app/src/main/java/com/android/bloc/activity/BilimiaoActivityTheme.kt
+similarity index 97%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/activity/BilimiaoActivityTheme.kt
+rename to app/src/main/java/com/android/bloc/activity/BilimiaoActivityTheme.kt
+index f921826..f08796f 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/activity/BilimiaoActivityTheme.kt
++++ b/app/src/main/java/com/android/bloc/activity/BilimiaoActivityTheme.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.activity
++package com.android.bloc.activity
+ 
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.collectAsState
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/activity/DensitySettingActivity.kt b/app/src/main/java/com/android/bloc/activity/DensitySettingActivity.kt
+similarity index 98%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/activity/DensitySettingActivity.kt
+rename to app/src/main/java/com/android/bloc/activity/DensitySettingActivity.kt
+index f04c403..fae87b1 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/activity/DensitySettingActivity.kt
++++ b/app/src/main/java/com/android/bloc/activity/DensitySettingActivity.kt
+@@ -1,6 +1,6 @@
+ @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+ 
+-package com.a10miaomiao.bilimiao.activity
++package com.android.bloc.activity
+ 
+ import android.content.Context
+ import android.content.Intent
+@@ -38,8 +38,8 @@ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.input.KeyboardType
+ import androidx.compose.ui.unit.dp
+ import cn.a10miaomiao.bilimiao.compose.common.platform.DensitySettingLauncher
+-import com.a10miaomiao.bilimiao.R
+-import com.a10miaomiao.bilimiao.comm.utils.ScreenDpiUtil
++import com.android.bloc.R
++import com.android.bloc.comm.utils.ScreenDpiUtil
+ 
+ class DensitySettingActivity : ComponentActivity() {
+ 
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/activity/LogViewerActivity.kt b/app/src/main/java/com/android/bloc/activity/LogViewerActivity.kt
+similarity index 97%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/activity/LogViewerActivity.kt
+rename to app/src/main/java/com/android/bloc/activity/LogViewerActivity.kt
+index 7e324ac..deda169 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/activity/LogViewerActivity.kt
++++ b/app/src/main/java/com/android/bloc/activity/LogViewerActivity.kt
+@@ -1,6 +1,6 @@
+ @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+ 
+-package com.a10miaomiao.bilimiao.activity
++package com.android.bloc.activity
+ 
+ import android.content.ClipData
+ import android.content.ClipboardManager
+@@ -28,7 +28,7 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+-import com.a10miaomiao.bilimiao.R
++import com.android.bloc.R
+ 
+ class LogViewerActivity : ComponentActivity() {
+ 
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/CommDsl.kt b/app/src/main/java/com/android/bloc/comm/CommDsl.kt
+similarity index 97%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/CommDsl.kt
+rename to app/src/main/java/com/android/bloc/comm/CommDsl.kt
+index e1a6192..2eb0cc5 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/CommDsl.kt
++++ b/app/src/main/java/com/android/bloc/comm/CommDsl.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm
++package com.android.bloc.comm
+ 
+ import android.content.Context
+ import android.view.View
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/MiaoBindingDsl.kt b/app/src/main/java/com/android/bloc/comm/MiaoBindingDsl.kt
+similarity index 85%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/MiaoBindingDsl.kt
+rename to app/src/main/java/com/android/bloc/comm/MiaoBindingDsl.kt
+index b068373..4cd9dcf 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/MiaoBindingDsl.kt
++++ b/app/src/main/java/com/android/bloc/comm/MiaoBindingDsl.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm
++package com.android.bloc.comm
+ 
+ import android.content.Context
+ import android.util.TypedValue
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/delegate/helper/PicInPicHelper.kt b/app/src/main/java/com/android/bloc/comm/delegate/helper/PicInPicHelper.kt
+similarity index 96%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/delegate/helper/PicInPicHelper.kt
+rename to app/src/main/java/com/android/bloc/comm/delegate/helper/PicInPicHelper.kt
+index cc66d0c..f90c36d 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/delegate/helper/PicInPicHelper.kt
++++ b/app/src/main/java/com/android/bloc/comm/delegate/helper/PicInPicHelper.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm.delegate.helper
++package com.android.bloc.comm.delegate.helper
+ 
+ import android.app.Activity
+ import android.app.PictureInPictureParams
+@@ -12,7 +12,7 @@ import android.os.Build
+ import android.util.Rational
+ import androidx.annotation.RequiresApi
+ import androidx.core.content.ContextCompat
+-import com.a10miaomiao.bilimiao.R
++import com.android.bloc.R
+ 
+ /**
+  * 画中画辅助类（简化版，不再依赖 GSY DanmakuVideoPlayer）
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/delegate/theme/ThemeDelegate.kt b/app/src/main/java/com/android/bloc/comm/delegate/theme/ThemeDelegate.kt
+similarity index 92%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/delegate/theme/ThemeDelegate.kt
+rename to app/src/main/java/com/android/bloc/comm/delegate/theme/ThemeDelegate.kt
+index ff67654..6357623 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/delegate/theme/ThemeDelegate.kt
++++ b/app/src/main/java/com/android/bloc/comm/delegate/theme/ThemeDelegate.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm.delegate.theme
++package com.android.bloc.comm.delegate.theme
+ 
+ import android.app.Activity
+ import android.content.Context
+@@ -15,14 +15,14 @@ import androidx.lifecycle.MutableLiveData
+ import androidx.lifecycle.Observer
+ import androidx.lifecycle.lifecycleScope
+ import androidx.lifecycle.viewModelScope
+-import com.a10miaomiao.bilimiao.Bilimiao
+-import com.a10miaomiao.bilimiao.R
++import com.android.bloc.Bilimiao
++import com.android.bloc.R
+ import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
+ import com.a10miaomiao.bilimiao.comm.datastore.appDataStore
+ import com.a10miaomiao.bilimiao.comm.datastore.mapData
+ import com.a10miaomiao.bilimiao.comm.store.AppStore.HomeSettingState
+ import com.a10miaomiao.bilimiao.comm.store.AppStore.ThemeSettingState
+-import com.a10miaomiao.bilimiao.config.config
++import com.android.bloc.config.config
+ import com.google.android.material.color.DynamicColors
+ import kotlinx.coroutines.runBlocking
+ import org.kodein.di.DI
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/navigation/NavigationDSL.kt b/app/src/main/java/com/android/bloc/comm/navigation/NavigationDSL.kt
+similarity index 69%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/navigation/NavigationDSL.kt
+rename to app/src/main/java/com/android/bloc/comm/navigation/NavigationDSL.kt
+index 6a6381a..0ceed7a 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/navigation/NavigationDSL.kt
++++ b/app/src/main/java/com/android/bloc/comm/navigation/NavigationDSL.kt
+@@ -1,9 +1,9 @@
+-package com.a10miaomiao.bilimiao.comm.navigation
++package com.android.bloc.comm.navigation
+ 
+ import android.app.Activity
+ import android.view.View
+ import cn.a10miaomiao.bilimiao.compose.base.ComposePage
+-import com.a10miaomiao.bilimiao.MainActivity
++import com.android.bloc.MainActivity
+ 
+ fun Activity.openBottomSheet(page: ComposePage) {
+     (this as? MainActivity)?.openBottomSheet(page)
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/scanner/BilimiaoScanner.kt b/app/src/main/java/com/android/bloc/comm/scanner/BilimiaoScanner.kt
+similarity index 98%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/scanner/BilimiaoScanner.kt
+rename to app/src/main/java/com/android/bloc/comm/scanner/BilimiaoScanner.kt
+index 7d6a2dc..2ba5bcd 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/scanner/BilimiaoScanner.kt
++++ b/app/src/main/java/com/android/bloc/comm/scanner/BilimiaoScanner.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm.scanner
++package com.android.bloc.comm.scanner
+ 
+ import android.app.Activity
+ import android.content.Intent
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/scanner/GmsBarcodeResult.kt b/app/src/main/java/com/android/bloc/comm/scanner/GmsBarcodeResult.kt
+similarity index 93%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/scanner/GmsBarcodeResult.kt
+rename to app/src/main/java/com/android/bloc/comm/scanner/GmsBarcodeResult.kt
+index 0c52c85..91d2bc2 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/scanner/GmsBarcodeResult.kt
++++ b/app/src/main/java/com/android/bloc/comm/scanner/GmsBarcodeResult.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm.scanner
++package com.android.bloc.comm.scanner
+ 
+ import android.os.Parcelable.Creator
+ import org.microg.safeparcel.AutoSafeParcelable
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/utils/ScreenDpiUtil.kt b/app/src/main/java/com/android/bloc/comm/utils/ScreenDpiUtil.kt
+similarity index 93%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/utils/ScreenDpiUtil.kt
+rename to app/src/main/java/com/android/bloc/comm/utils/ScreenDpiUtil.kt
+index 1339872..45af072 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/utils/ScreenDpiUtil.kt
++++ b/app/src/main/java/com/android/bloc/comm/utils/ScreenDpiUtil.kt
+@@ -1,11 +1,11 @@
+-package com.a10miaomiao.bilimiao.comm.utils
++package com.android.bloc.comm.utils
+ 
+ import android.app.Activity
+ import android.content.Context
+ import android.content.res.Configuration
+ import android.preference.PreferenceManager
+ import android.util.DisplayMetrics
+-import com.a10miaomiao.bilimiao.Bilimiao
++import com.android.bloc.Bilimiao
+ 
+ 
+ object ScreenDpiUtil {
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/comm/utils/ViewExt.kt b/app/src/main/java/com/android/bloc/comm/utils/ViewExt.kt
+similarity index 93%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/comm/utils/ViewExt.kt
+rename to app/src/main/java/com/android/bloc/comm/utils/ViewExt.kt
+index 8bf2ef0..9d714c2 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/comm/utils/ViewExt.kt
++++ b/app/src/main/java/com/android/bloc/comm/utils/ViewExt.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.comm.utils
++package com.android.bloc.comm.utils
+ 
+ import android.content.Context
+ import android.view.View
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/style/ViewConfig.kt b/app/src/main/java/com/android/bloc/config/ViewConfig.kt
+similarity index 94%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/style/ViewConfig.kt
+rename to app/src/main/java/com/android/bloc/config/ViewConfig.kt
+index 942936b..fc65fe7 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/style/ViewConfig.kt
++++ b/app/src/main/java/com/android/bloc/config/ViewConfig.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.config
++package com.android.bloc.config
+ 
+ import android.annotation.SuppressLint
+ import android.content.Context
+@@ -6,9 +6,9 @@ import android.graphics.Color
+ import android.view.View
+ import androidx.core.content.ContextCompat
+ import androidx.fragment.app.Fragment
+-import com.a10miaomiao.bilimiao.R
+-import com.a10miaomiao.bilimiao.comm.attr
+-import com.a10miaomiao.bilimiao.comm.utils.dip
++import com.android.bloc.R
++import com.android.bloc.comm.attr
++import com.android.bloc.comm.utils.dip
+ 
+ class ViewConfig(val context: Context) {
+     val pagePadding = context.dip(10)
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/service/PlaybackService.kt b/app/src/main/java/com/android/bloc/service/PlaybackService.kt
+similarity index 98%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/service/PlaybackService.kt
+rename to app/src/main/java/com/android/bloc/service/PlaybackService.kt
+index e93ec36..0375e07 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/service/PlaybackService.kt
++++ b/app/src/main/java/com/android/bloc/service/PlaybackService.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.service
++package com.android.bloc.service
+ 
+ import android.app.PendingIntent
+ import android.content.Intent
+@@ -10,7 +10,7 @@ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.exoplayer.ExoPlayer
+ import androidx.media3.session.MediaSession
+ import androidx.media3.session.MediaSessionService
+-import com.a10miaomiao.bilimiao.MainActivity
++import com.android.bloc.MainActivity
+ import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
+ import com.a10miaomiao.bilimiao.comm.datastore.appDataStore
+ import com.a10miaomiao.bilimiao.comm.delegate.player.BasePlayerDelegate
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/store/Store.kt b/app/src/main/java/com/android/bloc/store/Store.kt
+similarity index 96%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/store/Store.kt
+rename to app/src/main/java/com/android/bloc/store/Store.kt
+index 372abcd..3cbd097 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/store/Store.kt
++++ b/app/src/main/java/com/android/bloc/store/Store.kt
+@@ -1,8 +1,8 @@
+-package com.a10miaomiao.bilimiao.store
++package com.android.bloc.store
+ 
+ import android.os.Bundle
+ import androidx.activity.ComponentActivity
+-import com.a10miaomiao.bilimiao.comm.diViewModel
++import com.android.bloc.comm.diViewModel
+ import com.a10miaomiao.bilimiao.comm.store.AppStore
+ import com.a10miaomiao.bilimiao.comm.store.FilterStore
+ import com.a10miaomiao.bilimiao.comm.store.MessageStore
+diff --git a/app/src/main/java/com/a10miaomiao/bilimiao/widget/menu/CheckPopupMenu.kt b/app/src/main/java/com/android/bloc/widget/menu/CheckPopupMenu.kt
+similarity index 96%
+rename from app/src/main/java/com/a10miaomiao/bilimiao/widget/menu/CheckPopupMenu.kt
+rename to app/src/main/java/com/android/bloc/widget/menu/CheckPopupMenu.kt
+index cdf2cc7..69f360c 100644
+--- a/app/src/main/java/com/a10miaomiao/bilimiao/widget/menu/CheckPopupMenu.kt
++++ b/app/src/main/java/com/android/bloc/widget/menu/CheckPopupMenu.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao.widget.menu
++package com.android.bloc.widget.menu
+ 
+ import android.content.Context
+ import android.view.Menu
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 242cac1..17e28d4 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,5 +1,5 @@
+ <resources xmlns:tools="http://schemas.android.com/tools">
+-    <string name="app_name">bilimiao</string>
++    <string name="app_name">BLOC</string>
+     <string name="search">搜索</string>
+     <string name="qrcode_scan">二维码扫描</string>
+     <string name="density_setting">DPI设置</string>
+diff --git a/app/src/test/java/com/a10miaomiao/bilimiao/ExampleUnitTest.kt b/app/src/test/java/com/android/bloc/ExampleUnitTest.kt
+similarity index 90%
+rename from app/src/test/java/com/a10miaomiao/bilimiao/ExampleUnitTest.kt
+rename to app/src/test/java/com/android/bloc/ExampleUnitTest.kt
+index 7d1771e..6f4f501 100644
+--- a/app/src/test/java/com/a10miaomiao/bilimiao/ExampleUnitTest.kt
++++ b/app/src/test/java/com/android/bloc/ExampleUnitTest.kt
+@@ -1,4 +1,4 @@
+-package com.a10miaomiao.bilimiao
++package com.android.bloc
+ 
+ import org.junit.Test
+ 
+diff --git a/bilimiao-comm/src/androidMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/AndroidPlatformContext.kt b/bilimiao-comm/src/androidMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/AndroidPlatformContext.kt
+index 958db19..973b748 100644
+--- a/bilimiao-comm/src/androidMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/AndroidPlatformContext.kt
++++ b/bilimiao-comm/src/androidMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/AndroidPlatformContext.kt
+@@ -9,7 +9,7 @@ class AndroidPlatformContext(private val app: Application) : PlatformContext {
+ 
+     override val filesDirPath: String get() = app.filesDir.absolutePath
+     override val cacheDirPath: String get() = app.cacheDir.absolutePath
+-    override val appName: String = "bilimiao"
++    override val appName: String = "BLOC"
+     override val platformContext: Any get() = app
+ 
+     override fun readFileText(relativePath: String): String? {
+diff --git a/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/BilimiaoCommCore.kt b/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/BilimiaoCommCore.kt
+index 6505efc..3409e39 100644
+--- a/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/BilimiaoCommCore.kt
++++ b/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/BilimiaoCommCore.kt
+@@ -88,6 +88,6 @@ class BilimiaoCommCore {
+ 
+     companion object {
+         lateinit var instance: BilimiaoCommCore
+-        const val APP_NAME = "bilimiao"
++        const val APP_NAME = "BLOC"
+     }
+ }
+diff --git a/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormat.kt b/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormat.kt
+index f1326dc..c94f864 100644
+--- a/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormat.kt
++++ b/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormat.kt
+@@ -5,7 +5,7 @@ package com.a10miaomiao.bilimiao.comm.entity.filter
+  *
+  * 格式：
+  * ```
+- * # bilimiao filter backup
++ * # BLOC filter backup
+  * # version: 1.0
+  * # exportedAt: ...
+  *
+@@ -29,7 +29,7 @@ package com.a10miaomiao.bilimiao.comm.entity.filter
+ object FilterBackupTextFormat {
+ 
+     private const val FORMAT_VERSION = "1.0"
+-    private const val HEADER_TITLE = "bilimiao filter backup"
++    private const val HEADER_TITLE = "BLOC filter backup"
+ 
+     private const val SECTION_WORDS = "WORDS"
+     private const val SECTION_UPPERS = "UPPERS"
+@@ -46,7 +46,7 @@ object FilterBackupTextFormat {
+         append("# version: ").append(FORMAT_VERSION).append('\n')
+         append("# exportedAt: ").append(backup.exportedAt).append('\n')
+         append("# \n")
+-        append("# 哔哩喵屏蔽关键字备份\n")
++        append("# BLOC屏蔽关键字备份\n")
+         append("# 转义说明：\n")
+         append("# `\\\\` -> `\\`, `\\#` ->  `#`, `\\t` -> TAB(0x09), `\\ `(反斜杠+空格) -> 空格\n")
+         append("# upper格式为 `name\\tk1=v2\\tk=v`，也可以为`name k1=v1 k2=v2`，uid为可选字段\n")
+diff --git a/bilimiao-comm/src/desktopMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/JvmPlatformContext.kt b/bilimiao-comm/src/desktopMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/JvmPlatformContext.kt
+index 842727c..f8cae84 100644
+--- a/bilimiao-comm/src/desktopMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/JvmPlatformContext.kt
++++ b/bilimiao-comm/src/desktopMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/JvmPlatformContext.kt
+@@ -9,7 +9,7 @@ class JvmPlatformContext : PlatformContext {
+         AppInfo(
+             qualifier = "cn.10miaomiao",
+             organization = "10miaomiao",
+-            name = "bilimiao",
++            name = "BLOC",
+         )
+     )
+ 
+@@ -18,7 +18,7 @@ class JvmPlatformContext : PlatformContext {
+ 
+     override val filesDirPath: String = filesDir.absolutePath
+     override val cacheDirPath: String = cacheDir.absolutePath
+-    override val appName: String = "bilimiao"
++    override val appName: String = "BLOC"
+     override val platformContext: Any get() = this
+ 
+     override fun readFileText(relativePath: String): String? {
+diff --git a/bilimiao-comm/src/test/java/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormatTest.kt b/bilimiao-comm/src/test/java/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormatTest.kt
+index 362b0c2..f74dafc 100644
+--- a/bilimiao-comm/src/test/java/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormatTest.kt
++++ b/bilimiao-comm/src/test/java/com/a10miaomiao/bilimiao/comm/entity/filter/FilterBackupTextFormatTest.kt
+@@ -10,11 +10,11 @@ class FilterBackupTextFormatTest {
+     @Test
+     fun parsesSampleFileFromSpec() {
+         val text = """
+-            # bilimiao filter backup
++            # BLOC filter backup
+             # version: 1.0
+             # exportedAt: 2026-11-11T13:08:05.738124900Z
+             # 
+-            # 哔哩喵屏蔽关键字备份
++            # BLOC屏蔽关键字备份
+             # 转义说明：
+             # `\\` -> `\`, `\#` ->  `#`, `\t` -> TAB(0x09), `\ `(反斜杠+空格) -> 空格
+             # upper格式为 `name\tk1=v2\tk=v`，也可以为`name k1=v1 k2=v2`，uid为可选字段
+@@ -207,7 +207,7 @@ class FilterBackupTextFormatTest {
+             filterWords = listOf("广告"),
+         ).toText()
+ 
+-        assertTrue("应当带格式说明", text.contains("哔哩喵屏蔽关键字备份"))
++        assertTrue("应当带格式说明", text.contains("BLOC屏蔽关键字备份"))
+         assertTrue("应当带分节标记", text.contains("## WORDS ##"))
+         assertTrue("应当带分节标记", text.contains("## UPPERS ##"))
+         assertTrue("应当带分节标记", text.contains("## TAGS ##"))
+diff --git a/bilimiao-compose/src/androidMain/java/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperAndroid.kt b/bilimiao-compose/src/androidMain/java/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperAndroid.kt
+index 1fc9544..cd7bfb2 100644
+--- a/bilimiao-compose/src/androidMain/java/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperAndroid.kt
++++ b/bilimiao-compose/src/androidMain/java/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperAndroid.kt
+@@ -98,7 +98,7 @@ actual suspend fun copyImageToClipboard(fileName: String, bytes: ByteArray): Boo
+ private const val CLIPBOARD_IMAGE_DIR = "clipboard"
+ 
+ /** 应用保存的图片统一放在 Pictures/Bilimiao，DCIM 是相机拍摄专用目录 */
+-private const val ALBUM_DIR_NAME = "Bilimiao"
++private const val ALBUM_DIR_NAME = "BLOC"
+ 
+ private const val DEFAULT_FILE_NAME = "image"
+ 
+diff --git a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/back/AppBackHandler.kt b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/back/AppBackHandler.kt
+index 5134117..f5495d3 100644
+--- a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/back/AppBackHandler.kt
++++ b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/back/AppBackHandler.kt
+@@ -164,7 +164,7 @@ class AppBackHandler(
+     private fun handleExitAppBackPressed() {
+         val now = Clock.System.now().toEpochMilliseconds()
+         if (now - lastExitAppTime > EXIT_CONFIRM_INTERVAL) {
+-            GlobalToaster.show("再按一次退出bilimiao")
++            GlobalToaster.show("再按一次退出BLOC")
+             lastExitAppTime = now
+         } else {
+             lastExitAppTime = 0
+diff --git a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/components/start/StartUserCard.kt b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/components/start/StartUserCard.kt
+index 2cc92cd..44a0475 100644
+--- a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/components/start/StartUserCard.kt
++++ b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/components/start/StartUserCard.kt
+@@ -131,7 +131,7 @@ fun StartUserCard(
+                         verticalArrangement = Arrangement.Center,
+                     ) {
+                         Text(
+-                            text = userInfo?.name ?: "bilimiao",
++                            text = userInfo?.name ?: "BLOC",
+                             color = MaterialTheme.colorScheme.onSurface,
+                             style = MaterialTheme.typography.titleLarge,
+                         )
+diff --git a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/dynamic/DynamicPage.kt b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/dynamic/DynamicPage.kt
+index 5f6708e..60ee276 100644
+--- a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/dynamic/DynamicPage.kt
++++ b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/dynamic/DynamicPage.kt
+@@ -59,7 +59,7 @@ private fun DynamicPageContent(
+     viewModel: DynamicViewModel
+ ) {
+     val pageConfigId = PageConfig(
+-        title = "bilimiao\n-\n动态",
++        title = "BLOC\n-\n动态",
+         menu = rememberMyMenu {
+             checkable = true
+             checkedKey = MenuKeys.dynamic
+diff --git a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/filter/FilterSettingPage.kt b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/filter/FilterSettingPage.kt
+index 33a2fe2..4c0801e 100644
+--- a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/filter/FilterSettingPage.kt
++++ b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/filter/FilterSettingPage.kt
+@@ -99,12 +99,12 @@ private class FilterSettingPageViewModel(
+         selection: FilterBackupSelection,
+     ): FilterMergeResult = filterStore.importBackup(backup, selection)
+ 
+-    /** 导出文件名：哔哩喵屏蔽备份-2026-11-11.txt */
++    /** 导出文件名：BLOC屏蔽备份-2026-11-11.txt */
+     fun buildBackupFileName(): String {
+         val date = Clock.System.now()
+             .toLocalDateTime(TimeZone.currentSystemDefault())
+             .date
+-        return "哔哩喵屏蔽备份-$date.txt"
++        return "BLOC屏蔽备份-$date.txt"
+     }
+ }
+ 
+diff --git a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/home/HomePage.kt b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/home/HomePage.kt
+index 0872423..51d3f2c 100644
+--- a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/home/HomePage.kt
++++ b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/home/HomePage.kt
+@@ -310,7 +310,7 @@ private fun HomePageContent(
+     viewModel: HomePageViewModel
+ ) {
+     val pageConfigId = PageConfig(
+-        title = "bilimiao\n-\n首页",
++        title = "BLOC\n-\n首页",
+         menu = rememberMyMenu {
+             checkable = true
+             checkedKey = MenuKeys.home
+diff --git a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/setting/AboutPage.kt b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/setting/AboutPage.kt
+index 1e14ac7..02d6dda 100644
+--- a/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/setting/AboutPage.kt
++++ b/bilimiao-compose/src/commonMain/kotlin/cn/a10miaomiao/bilimiao/compose/pages/setting/AboutPage.kt
+@@ -223,7 +223,7 @@ private fun AboutPageContent(
+     viewModel: AboutPageViewModel
+ ) {
+     PageConfig(
+-        title = "关于bilimiao"
++        title = "关于BLOC"
+     )
+     val windowInsets = localContentInsets()
+     val platformContext = LocalPlatformContext.current
+@@ -266,13 +266,13 @@ private fun AboutPageContent(
+                         }
+                 )
+                 Text(
+-                    text = "bilimiao",
++                    text = "BLOC",
+                     style = MaterialTheme.typography.titleLarge,
+                     color = MaterialTheme.colorScheme.onSurface,
+                 )
+ 
+                 Text(
+-                    text = "哔哩喵~",
++                    text = "哔哩哔哩第三方客户端",
+                     style = MaterialTheme.typography.titleMedium,
+                     color = MaterialTheme.colorScheme.onSurface,
+                 )
+diff --git a/bilimiao-compose/src/desktopMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperDesktop.kt b/bilimiao-compose/src/desktopMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperDesktop.kt
+index 390737b..4a0de65 100644
+--- a/bilimiao-compose/src/desktopMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperDesktop.kt
++++ b/bilimiao-compose/src/desktopMain/kotlin/cn/a10miaomiao/bilimiao/compose/common/ImageSaveHelperDesktop.kt
+@@ -18,7 +18,7 @@ actual suspend fun saveImageBytes(fileName: String, bytes: ByteArray): SaveImage
+     withContext(Dispatchers.IO) {
+         try {
+             val userHome = System.getProperty("user.home")
+-            val dir = File(userHome, "Pictures/Bilimiao")
++            val dir = File(userHome, "Pictures/BLOC")
+             if (!dir.exists() && !dir.mkdirs()) throw IOException("无法创建目录：${dir.absolutePath}")
+             val file = uniqueFile(dir, sanitizeFileName(fileName))
+             file.writeBytes(bytes)
+diff --git a/bilimiao-cover/src/main/java/cn/a10miaomiao/bilimiao/cover/CoverViewModel.kt b/bilimiao-cover/src/main/java/cn/a10miaomiao/bilimiao/cover/CoverViewModel.kt
+index 111352d..71c8b04 100644
+--- a/bilimiao-cover/src/main/java/cn/a10miaomiao/bilimiao/cover/CoverViewModel.kt
++++ b/bilimiao-cover/src/main/java/cn/a10miaomiao/bilimiao/cover/CoverViewModel.kt
+@@ -97,9 +97,9 @@ class CoverViewModel(
+      */
+     fun resolveUrl(url: String) = viewModelScope.launch(Dispatchers.IO) {
+         try {
+-            val res = MiaoHttp(url).get()
+-            val url = res.request.url.toString()
+-            val urlInfo = BiliUrlMatcher.findIDByUrl(url)
++            val res = MiaoHttp(url).awaitCall()
++            val finalUrl = res.call.request.url.toString()
++            val urlInfo = BiliUrlMatcher.findIDByUrl(finalUrl)
+             type = urlInfo[0].uppercase()
+             id = urlInfo[1]
+             withContext(Dispatchers.Main) {
+@@ -182,7 +182,7 @@ class CoverViewModel(
+ 
+     // 番剧剧集
+     private suspend fun loadEpData() {
+-        val res = BangumiAPI().episodeInfo(id).call().json<ResponseResult<SeasonEpisodeInfo>>()
++        val res = BangumiAPI().episodeInfo(id).awaitCall().json<ResponseResult<SeasonEpisodeInfo>>()
+         if (res.code == 0) {
+             val data = res.requireData()
+             val ep = data.episodes.find { it.id == id }
+@@ -204,7 +204,7 @@ class CoverViewModel(
+ 
+     // 直播间
+     private suspend fun loadRoomData() {
+-        val res = LiveApi().info(id).call().json<ResponseData<RoomInfo>>()
++        val res = LiveApi().info(id).awaitCall().json<ResponseData<RoomInfo>>()
+         if (res.isSuccess) {
+             val data = res.requireData()
+             withContext(Dispatchers.Main) {
+@@ -220,7 +220,7 @@ class CoverViewModel(
+ 
+     // 专栏
+     private suspend fun loadCvData() {
+-        val res = ArticleAPI().info(id).call().json<ResponseData<ArticleInfo>>()
++        val res = ArticleAPI().info(id).awaitCall().json<ResponseData<ArticleInfo>>()
+         if (res.isSuccess) {
+             val data = res.requireData()
+             withContext(Dispatchers.Main) {
+@@ -236,7 +236,7 @@ class CoverViewModel(
+ 
+     // 音频
+     private suspend fun loadAuData() {
+-        val res = AudioAPI().info(id).call().json<ResponseData<AudioInfo>>()
++        val res = AudioAPI().info(id).awaitCall().json<ResponseData<AudioInfo>>()
+         if (res.isSuccess) {
+             val data = res.requireData()
+             withContext(Dispatchers.Main) {
+diff --git a/gradlew b/gradlew
+old mode 100644
+new mode 100755
+diff --git a/scripts/sync-upstream.sh b/scripts/sync-upstream.sh
+new file mode 100755
+index 0000000..b9817a5
+--- /dev/null
++++ b/scripts/sync-upstream.sh
+@@ -0,0 +1,85 @@
++#!/usr/bin/env bash
++# 将上游 10miaomiao/bilimiao2 的最新源码同步到 BLOC，并重新应用 BLOC 定制补丁。
++# 补丁冲突时不会修改当前项目文件。
++set -euo pipefail
++
++ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
++UPSTREAM_DIR="$ROOT_DIR/.tmp/bilimiao2"
++UPSTREAM_URL="https://github.com/10miaomiao/bilimiao2.git"
++UPSTREAM_BRANCH="master"
++PATCH_FILE="$ROOT_DIR/patches/bloc.patch"
++WORK_DIR="$ROOT_DIR/.tmp/upstream-sync"
++
++if [ ! -f "$PATCH_FILE" ]; then
++  echo "错误：找不到补丁文件 $PATCH_FILE" >&2
++  exit 1
++fi
++
++if [ ! -d "$UPSTREAM_DIR/.git" ]; then
++  mkdir -p "$(dirname "$UPSTREAM_DIR")"
++  git clone --depth 1 --branch "$UPSTREAM_BRANCH" "$UPSTREAM_URL" "$UPSTREAM_DIR"
++fi
++
++git -C "$UPSTREAM_DIR" fetch --depth 1 origin "$UPSTREAM_BRANCH"
++TARGET_SHA="$(git -C "$UPSTREAM_DIR" rev-parse FETCH_HEAD)"
++echo "上游目标提交: $TARGET_SHA"
++
++rm -rf "$WORK_DIR"
++mkdir -p "$WORK_DIR"
++git -C "$UPSTREAM_DIR" archive "$TARGET_SHA" | tar -x -C "$WORK_DIR"
++
++git -C "$WORK_DIR" init -q
++if ! git -C "$WORK_DIR" apply --binary --whitespace=nowarn "$PATCH_FILE"; then
++  echo "错误：BLOC 定制补丁无法直接应用到上游 $TARGET_SHA。" >&2
++  echo "请先根据冲突更新 patches/bloc.patch 后重试；当前项目文件未被修改。" >&2
++  exit 1
++fi
++rm -rf "$WORK_DIR/.git"
++
++# 补丁文件本身不包含在补丁里，应用补丁后单独放回工作目录。
++mkdir -p "$WORK_DIR/patches"
++cp "$PATCH_FILE" "$WORK_DIR/patches/bloc.patch"
++
++python3 - "$WORK_DIR" "$ROOT_DIR" <<'PY'
++import os
++import shutil
++import subprocess
++import sys
++from pathlib import Path
++
++work = Path(sys.argv[1])
++root = Path(sys.argv[2])
++ignore = {".git", ".tmp"}
++
++work_files = {}
++for dirpath, dirnames, filenames in os.walk(work):
++    dirnames[:] = [d for d in dirnames if d not in ignore]
++    for name in filenames:
++        path = Path(dirpath) / name
++        work_files[str(path.relative_to(work))] = path
++
++# 只清理 Git 跟踪或未被忽略的文件，保留 build/、.gradle/ 等本地缓存。
++tracked = subprocess.check_output(
++    ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
++)
++root_files = set()
++for raw in tracked.split(b"\0"):
++    if not raw:
++        continue
++    rel = raw.decode()
++    if not any(part in ignore for part in Path(rel).parts):
++        root_files.add(rel)
++
++for rel in sorted(root_files - set(work_files)):
++    target = root / rel
++    if target.exists():
++        target.unlink()
++
++for rel, src in work_files.items():
++    dst = root / rel
++    dst.parent.mkdir(parents=True, exist_ok=True)
++    shutil.copy2(src, dst)
++PY
++
++echo "上游源码已同步并重新应用 BLOC 改造。"
++echo "请检查 git status / git diff，确认后提交并推送到 main 触发构建。"
