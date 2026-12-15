@@ -110,12 +110,14 @@ import kotlin.getValue
 @Serializable
 class VideoDetailPage(
     val id: String,
+    /** 可选的初始播放位置（毫秒），用于从知识库时间戳/弹幕分析跳转。 */
+    val seekPositionMs: Long? = null,
 ) : ComposePage {
 
     @Composable
     override fun Content() {
         val viewModel: VideoDetailViewModel = diViewModel(key = id) {
-            VideoDetailViewModel(it, id)
+            VideoDetailViewModel(it, id, seekPositionMs)
         }
         val platformContext = LocalPlatformContext.current
         LaunchedEffect(Unit) {

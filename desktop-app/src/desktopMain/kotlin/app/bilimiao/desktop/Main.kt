@@ -114,6 +114,7 @@ fun main() {
         bindSingleton { TimeSettingStore(di) }
         bindSingleton { FilterStore(di) }
         bindSingleton { RegionStore(di) }
+        bindSingleton { com.a10miaomiao.bilimiao.comm.ai.AiServices() }
     }
 
     // Create player instance

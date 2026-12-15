@@ -29,7 +29,11 @@ import cn.a10miaomiao.bilimiao.compose.common.platform.DensitySettingLauncher
 import cn.a10miaomiao.bilimiao.compose.common.platform.FileStorage
 import cn.a10miaomiao.bilimiao.compose.common.preference.rememberPreferenceFlow
 import cn.a10miaomiao.bilimiao.compose.components.preference.imageCachePreference
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiRecommendPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSearchPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSettingsPage
 import cn.a10miaomiao.bilimiao.compose.pages.filter.FilterSettingPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeHomePage
 import cn.a10miaomiao.bilimiao.compose.platform.LocalPlatformContext
 import com.a10miaomiao.bilimiao.comm.datastore.SettingPreferences
 import com.a10miaomiao.bilimiao.comm.datastore.appDataStore
@@ -121,6 +125,22 @@ private class SettingPageViewModel(
 
     fun toAboutPage() {
         pageNavigation.navigate(AboutPage())
+    }
+
+    fun toAiSettingsPage() {
+        pageNavigation.navigate(AiSettingsPage)
+    }
+
+    fun toKnowledgePage() {
+        pageNavigation.navigate(KnowledgeHomePage)
+    }
+
+    fun toAiSearchPage() {
+        pageNavigation.navigate(AiSearchPage())
+    }
+
+    fun toAiRecommendPage() {
+        pageNavigation.navigate(AiRecommendPage)
     }
 }
 
@@ -261,6 +281,53 @@ private fun SettingPageContent(
             )
             imageCachePreference(
                 key = "image_cache",
+            )
+
+            preferenceCategory(
+                key = "ai",
+                title = {
+                    Text("AI")
+                }
+            )
+            preference(
+                key = "ai_settings",
+                title = {
+                    Text("AI 设置")
+                },
+                summary = {
+                    Text("Provider、API Key、模型与数据管理")
+                },
+                onClick = viewModel::toAiSettingsPage,
+            )
+            preference(
+                key = "ai_knowledge",
+                title = {
+                    Text("AI 知识库")
+                },
+                summary = {
+                    Text("笔记、视频总结、知识点、分析与复习卡片")
+                },
+                onClick = viewModel::toKnowledgePage,
+            )
+            preference(
+                key = "ai_search",
+                title = {
+                    Text("AI 智能搜索")
+                },
+                summary = {
+                    Text("自然语言搜索 B 站与个人知识库")
+                },
+                onClick = viewModel::toAiSearchPage,
+            )
+            preference(
+                key = "ai_recommend",
+                title = {
+                    Text("AI 为你推荐")
+                },
+                summary = {
+                    Text("基于知识库、兴趣和真实搜索行为")
+                },
+                onClick = viewModel::toAiRecommendPage,
             )
 
             preference(

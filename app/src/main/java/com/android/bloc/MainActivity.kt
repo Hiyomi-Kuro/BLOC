@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity(), DIAware {
         bindSingleton<FileStorage> { FileStorageAndroid(this@MainActivity) }
         bindSingleton<DownloadManager> { DownloadManagerAndroid(this@MainActivity) }
         bindSingleton<DensitySettingLauncher> { DensitySettingLauncherAndroid(this@MainActivity) }
+        bindSingleton { com.a10miaomiao.bilimiao.comm.ai.AiServices() }
     }
 
     private val store by lazy { Store(this, di) }

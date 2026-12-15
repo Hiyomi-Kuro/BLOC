@@ -97,6 +97,7 @@ import cn.a10miaomiao.bilimiao.compose.base.ComposePage
 import cn.a10miaomiao.bilimiao.compose.common.addPaddingValues
 import cn.a10miaomiao.bilimiao.compose.common.foundation.ScaleIndication
 import cn.a10miaomiao.bilimiao.compose.components.miao.MiaoCard
+import cn.a10miaomiao.bilimiao.compose.components.start.StartAiCard
 import cn.a10miaomiao.bilimiao.compose.components.start.StartLibraryCard
 import cn.a10miaomiao.bilimiao.compose.components.start.StartPlayerCard
 import cn.a10miaomiao.bilimiao.compose.components.start.StartSearchCard
@@ -111,6 +112,9 @@ import cn.a10miaomiao.bilimiao.compose.pages.mine.MyBangumiPage
 import cn.a10miaomiao.bilimiao.compose.pages.mine.MyFollowPage
 import cn.a10miaomiao.bilimiao.compose.pages.mine.WatchLaterPage
 import cn.a10miaomiao.bilimiao.compose.pages.playlist.PlayListPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiRecommendPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSearchPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeHomePage
 import cn.a10miaomiao.bilimiao.compose.pages.setting.SettingPage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserBangumiPage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserFavouritePage
@@ -309,6 +313,22 @@ private fun StartIndexList(
                             closeDrawer()
                         }
                     }
+                },
+            )
+        }
+        item {
+            StartAiCard(
+                onKnowledgeClick = {
+                    pageNavigation.navigate(KnowledgeHomePage)
+                    closeDrawer()
+                },
+                onSearchClick = {
+                    pageNavigation.navigate(AiSearchPage())
+                    closeDrawer()
+                },
+                onRecommendClick = {
+                    pageNavigation.navigate(AiRecommendPage)
+                    closeDrawer()
                 },
             )
         }

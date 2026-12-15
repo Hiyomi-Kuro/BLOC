@@ -31,6 +31,7 @@ import cn.a10miaomiao.bilimiao.compose.common.localEmitter
 import cn.a10miaomiao.bilimiao.compose.common.mypage.PageConfig
 import cn.a10miaomiao.bilimiao.compose.common.navigation.PageNavigation
 import cn.a10miaomiao.bilimiao.compose.common.toPaddingValues
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSearchPage
 import cn.a10miaomiao.bilimiao.compose.pages.search.content.SearchAllContent
 import cn.a10miaomiao.bilimiao.compose.pages.search.content.SearchByTypeContent
 import kotlinx.coroutines.launch
@@ -116,6 +117,9 @@ private class SearchPageViewModel(
         SearchResultPageTab.Movies,
     )
 
+    fun toAiSearch(keyword: String) {
+        pageNavigation.navigate(AiSearchPage(initialQuery = keyword))
+    }
 }
 
 
@@ -147,6 +151,18 @@ private fun SearchResultPageContent(
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End,
+        ) {
+            androidx.compose.material3.TextButton(
+                onClick = { viewModel.toAiSearch(keyword) },
+            ) {
+                androidx.compose.material3.Text("AI 智能搜索")
+            }
+        }
         TabRow(
             modifier = Modifier
                 .fillMaxWidth()

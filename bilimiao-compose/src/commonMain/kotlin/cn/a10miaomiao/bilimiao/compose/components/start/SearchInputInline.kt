@@ -2,6 +2,7 @@ package cn.a10miaomiao.bilimiao.compose.components.start
 
 import cn.a10miaomiao.bilimiao.compose.common.BackHandler
 import cn.a10miaomiao.bilimiao.compose.common.isCompactWindow
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSearchPage
 import cn.a10miaomiao.bilimiao.compose.pages.bangumi.BangumiDetailPage
 import cn.a10miaomiao.bilimiao.compose.pages.video.VideoDetailPage
 import androidx.compose.foundation.background
@@ -126,6 +127,17 @@ fun SearchInputInline(
         onDismissRequest()
     }
 
+    fun startAiSearch() {
+        val keyword = text.text.trim()
+        if (keyword.isEmpty()) {
+            GlobalToaster.show("请输入关键字，再使用 AI 智能搜索")
+            return
+        }
+        viewModel.addSearchHistory(keyword)
+        pageNavigation.navigate(AiSearchPage(initialQuery = keyword))
+        onDismissRequest()
+    }
+
     fun deleteHistory(text: String) {
         viewModel.deleteSearchHistory(text)
         GlobalToaster.show("已删除")
@@ -198,6 +210,7 @@ fun SearchInputInline(
                     mode = mode,
                     onModeChange = { mode = it },
                     pageSearchMethod = pageSearchMethod,
+                    onAiSearch = ::startAiSearch,
                 )
             }
 
@@ -326,6 +339,7 @@ fun SearchInputInline(
                     mode = mode,
                     onModeChange = { mode = it },
                     pageSearchMethod = pageSearchMethod,
+                    onAiSearch = ::startAiSearch,
                 )
             }
         }
@@ -363,6 +377,7 @@ private fun SearchTextField(
     mode: Int,
     onModeChange: (Int) -> Unit,
     pageSearchMethod: PageSearchMethod?,
+    onAiSearch: (() -> Unit)? = null,
 ) {
     // Bottom input and actions bar
     Surface(
@@ -381,6 +396,7 @@ private fun SearchTextField(
                     mode = mode,
                     onModeChange = onModeChange,
                     pageSearchMethod = pageSearchMethod,
+                    onAiSearch = onAiSearch,
                 )
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -442,6 +458,7 @@ private fun SearchTextField(
                     mode = mode,
                     onModeChange = onModeChange,
                     pageSearchMethod = pageSearchMethod,
+                    onAiSearch = onAiSearch,
                 )
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -455,6 +472,7 @@ private fun SearchModeSelector(
     mode: Int,
     onModeChange: (Int) -> Unit,
     pageSearchMethod: PageSearchMethod?,
+    onAiSearch: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -471,6 +489,13 @@ private fun SearchModeSelector(
                 selected = mode == 1,
                 onClick = { onModeChange(1) },
                 label = { Text(it.name) }
+            )
+        }
+        if (onAiSearch != null) {
+            FilterChip(
+                selected = false,
+                onClick = onAiSearch,
+                label = { Text("AI 智能搜索") }
             )
         }
         Spacer(modifier = Modifier.weight(1f))

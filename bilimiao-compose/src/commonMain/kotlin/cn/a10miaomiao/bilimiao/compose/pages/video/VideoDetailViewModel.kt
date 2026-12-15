@@ -10,6 +10,9 @@ import bilibili.app.view.v1.ViewReq
 import cn.a10miaomiao.bilimiao.compose.base.BottomSheetState
 import cn.a10miaomiao.bilimiao.compose.common.navigation.PageNavigation
 import cn.a10miaomiao.bilimiao.compose.pages.playlist.PlayListPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiAnalysisPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeNoteEditPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeVideoSavePage
 import cn.a10miaomiao.bilimiao.compose.pages.search.SearchResultPage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserSeasonDetailPage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserSpacePage
@@ -50,6 +53,7 @@ import kotlin.collections.mapNotNull
 class VideoDetailViewModel(
     override val di: DI,
     id: String,
+    private val seekPositionMs: Long? = null,
 ) : ViewModel(), DIAware {
 
     private val pageNavigation by instance<PageNavigation>()
@@ -83,6 +87,8 @@ class VideoDetailViewModel(
 
     // 此ViewModel启动播放的视频Aid
     private var videoAidToPlay = ""
+    // 只消费一次：首次打开播放源时使用，之后用户再点播放不会反复跳转。
+    private var pendingSeekMs: Long? = seekPositionMs
 
     val coinDialogState = VideoCoinDialogState(
         scope = viewModelScope,
@@ -147,6 +153,14 @@ class VideoDetailViewModel(
                 }
             )
             autoStartPlay()
+            val arc = res.getArcData()
+            if (pendingSeekMs != null && arc != null &&
+                basePlayerDelegate.isOpened() &&
+                basePlayerDelegate.getSourceIds().aid == arc.aid.toString()
+            ) {
+                basePlayerDelegate.seekTo(pendingSeekMs!!)
+                pendingSeekMs = null
+            }
         } catch (e: Exception) {
             e.printStackTrace()
             _fail.value = e
@@ -274,10 +288,14 @@ class VideoDetailViewModel(
                     }
                 defaultPlayerSource.run {
                     val history = detailData.value?.history
+                    val seek = pendingSeekMs
                     if (history != null) {
                         lastPlayCid = history.cid.toString()
-                        lastPlayTime = history.progress * 1000L
+                        lastPlayTime = seek ?: (history.progress * 1000L)
+                    } else if (seek != null) {
+                        lastPlayTime = seek
                     }
+                    pendingSeekMs = null
                     val dimension = arc.dimension
                     if (dimension != null) {
                         width = dimension.width.toInt()
@@ -502,6 +520,95 @@ class VideoDetailViewModel(
         pageNavigation.navigate(SearchResultPage(
             keyword = keyword,
         ))
+    }
+
+    /**
+     * 打开 AI 评论/弹幕分析页。cid 优先取当前正在播放的分 P，其次历史进度分 P，最后第一个分 P。
+     */
+    fun openAiAnalysis() {
+        val detail = detailData.value ?: return
+        val arc = detail.getArcData() ?: return
+        val pages = detail.getPages()
+        val playing = basePlayerDelegate.getSourceIds()
+        val historyPage = detail.history?.cid?.let { historyCid ->
+            pages.find { it.cid == historyCid }
+        }
+        val cid = when {
+            basePlayerDelegate.isOpened() && playing.aid == arc.aid.toString() && playing.cid.isNotBlank() ->
+                playing.cid
+            historyPage != null -> historyPage.cid.toString()
+            else -> pages.firstOrNull()?.cid?.toString().orEmpty()
+        }
+        if (cid.isBlank()) {
+            GlobalToaster.show("暂未获取到分 P 信息，无法加载弹幕")
+            return
+        }
+        val position = if (basePlayerDelegate.isOpened() &&
+            playing.aid == arc.aid.toString()
+        ) {
+            basePlayerDelegate.currentPosition()
+        } else {
+            (detail.history?.progress ?: 0L) * 1000L
+        }
+        pageNavigation.navigate(
+            AiAnalysisPage(
+                aid = arc.aid.toString(),
+                bvid = detail.getBvid(),
+                cid = cid,
+                title = arc.title,
+                description = arc.desc,
+                author = arc.author?.name.orEmpty(),
+                cover = arc.pic,
+                durationMs = arc.duration * 1000L,
+                currentPositionMs = position,
+                url = "https://www.bilibili.com/video/${detail.getBvid()}",
+            )
+        )
+    }
+
+    fun openSaveToKnowledge() {
+        val detail = detailData.value ?: return
+        val arc = detail.getArcData() ?: return
+        val playing = basePlayerDelegate.getSourceIds()
+        val position = if (basePlayerDelegate.isOpened() && playing.aid == arc.aid.toString()) {
+            basePlayerDelegate.currentPosition()
+        } else {
+            (detail.history?.progress ?: 0L) * 1000L
+        }
+        pageNavigation.navigate(
+            KnowledgeVideoSavePage(
+                videoId = arc.aid.toString(),
+                bvid = detail.getBvid(),
+                title = arc.title,
+                description = arc.desc,
+                author = arc.author?.name.orEmpty(),
+                cover = arc.pic,
+                url = "https://www.bilibili.com/video/${detail.getBvid()}",
+                progressMs = position,
+                durationMs = arc.duration * 1000L,
+            )
+        )
+    }
+
+    fun openAddTimestampNote() {
+        val detail = detailData.value ?: return
+        val arc = detail.getArcData() ?: return
+        val playing = basePlayerDelegate.getSourceIds()
+        val position = if (basePlayerDelegate.isOpened() && playing.aid == arc.aid.toString()) {
+            basePlayerDelegate.currentPosition()
+        } else {
+            (detail.history?.progress ?: 0L) * 1000L
+        }
+        pageNavigation.navigate(
+            KnowledgeNoteEditPage(
+                videoId = arc.aid.toString(),
+                bvid = detail.getBvid(),
+                videoTitle = arc.title,
+                author = arc.author?.name.orEmpty(),
+                cover = arc.pic,
+                timestampMs = position.takeIf { it > 0 },
+            )
+        )
     }
 
     fun toPlayListPage() {

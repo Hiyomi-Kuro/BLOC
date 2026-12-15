@@ -57,6 +57,18 @@ import cn.a10miaomiao.bilimiao.compose.pages.user.UserSeasonDetailPage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserSpacePage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserSpaceSearchPage
 import cn.a10miaomiao.bilimiao.compose.pages.video.VideoDetailPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiActionEditPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiActionManagePage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiAnalysisPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiRecommendPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSearchPage
+import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSettingsPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeDetailPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeEditPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeHomePage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeNoteEditPage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeVideoSavePage
+import cn.a10miaomiao.bilimiao.compose.pages.knowledge.ReviewPage
 import cn.a10miaomiao.bilimiao.compose.pages.video.VideoPagesPage
 import cn.a10miaomiao.bilimiao.compose.pages.web.WebPage
 import cn.a10miaomiao.bilimiao.compose.pages.setting.ThemeSettingPage
@@ -164,6 +176,20 @@ object BilimiaoPageRoute {
 
         // lyric
         scope.entry<LyricPage> { it.Content() }
+
+        // AI / 知识库
+        scope.entry<AiAnalysisPage> { it.Content() }
+        scope.entry<AiActionManagePage> { it.Content() }
+        scope.entry<AiActionEditPage> { it.Content() }
+        scope.entry<AiSettingsPage> { it.Content() }
+        scope.entry<AiSearchPage> { it.Content() }
+        scope.entry<AiRecommendPage> { it.Content() }
+        scope.entry<KnowledgeHomePage> { it.Content() }
+        scope.entry<KnowledgeDetailPage> { it.Content() }
+        scope.entry<KnowledgeEditPage> { it.Content() }
+        scope.entry<KnowledgeNoteEditPage> { it.Content() }
+        scope.entry<KnowledgeVideoSavePage> { it.Content() }
+        scope.entry<ReviewPage> { it.Content() }
 
         // web
         scope.entry<WebPage> { it.Content() }

@@ -15,6 +15,18 @@ BLOC 是基于 [bilimiao2](https://github.com/10miaomiao/bilimiao2) 源码二次
 
 上游项目地址：<https://github.com/10miaomiao/bilimiao2>
 
+## AI 内容与知识管理
+
+本版本新增：
+
+- 视频弹幕/评论 AI 分析（可自定义操作按钮、流式 Markdown、真实时间戳跳转）
+- 个人 AI 知识库（视频入库、笔记、知识点、分析结果、复习卡片、备份/导出）
+- AI 智能搜索与推荐（自然语言搜索真实 B 站视频 + 本地知识库，规则召回 + AI 重排）
+
+AI 功能默认不启用，需要在「设置 → AI 设置」配置 Provider、API Key 和模型，并确认数据发送授权。支持 OpenCode Go 与任意 OpenAI Chat Completions 兼容服务；Provider 可替换。
+
+详细说明、隐私边界和已知限制见 [docs/AI_FEATURES.md](docs/AI_FEATURES.md)。
+
 ## 本地构建
 
 需要 JDK 21 和 Android SDK（compileSdk 37）。

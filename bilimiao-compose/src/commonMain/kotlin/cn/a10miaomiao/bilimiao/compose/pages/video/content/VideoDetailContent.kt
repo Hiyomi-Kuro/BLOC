@@ -65,6 +65,7 @@ import cn.a10miaomiao.bilimiao.compose.common.platform.Platform
 import cn.a10miaomiao.bilimiao.compose.common.platform.platformInfo
 import cn.a10miaomiao.bilimiao.compose.components.video.VideoItemBox
 import cn.a10miaomiao.bilimiao.compose.components.layout.PlayerAnchorBox
+import cn.a10miaomiao.bilimiao.compose.pages.ai.components.AiVideoEntryBox
 import cn.a10miaomiao.bilimiao.compose.pages.video.VideoDetailViewModel
 import cn.a10miaomiao.bilimiao.compose.pages.video.components.VideoCoverBox
 import cn.a10miaomiao.bilimiao.compose.pages.video.components.VideoInfoBox
@@ -282,6 +283,15 @@ fun VideoDetailContent(
                         reqUser = videoReqUser,
                     )
                 }
+                Spacer(
+                    modifier = Modifier.height(8.dp)
+                )
+                AiVideoEntryBox(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    onAnalysisClick = viewModel::openAiAnalysis,
+                    onSaveToKnowledgeClick = viewModel::openSaveToKnowledge,
+                    onAddNoteClick = viewModel::openAddTimestampNote,
+                )
                 Spacer(
                     modifier = Modifier.height(10.dp)
                 )
