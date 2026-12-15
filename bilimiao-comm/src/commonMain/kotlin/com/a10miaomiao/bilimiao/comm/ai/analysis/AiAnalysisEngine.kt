@@ -227,6 +227,14 @@ class AiAnalysisEngine(
                 is AiStreamEvent.Completed -> {
                     completed = true
                     val finalText = event.fullText.ifBlank { fullText.toString() }
+                    if (finalText.isBlank()) {
+                        emit(
+                            AiAnalysisEvent.Failed(
+                                AiException(AiErrorKind.PARSE, "模型没有返回分析内容，请重试或更换模型。")
+                            )
+                        )
+                        return@collect
+                    }
                     val now = Clock.System.now().toEpochMilliseconds()
                     val result = AiAnalysisResult(
                         videoId = video.aid,

@@ -176,12 +176,13 @@ class AiSearchRepository(
             val reranked = runCatching {
                 rerankCandidates(query, intent, candidates)
             }.getOrNull()
-            if (reranked != null && reranked.isNotEmpty()) {
+            val byId = candidates.associateBy { it.id }
+            val validReranked = reranked.orEmpty().filter { byId.containsKey(it.id) }
+            if (validReranked.isNotEmpty()) {
                 usedAiRerank = true
-                val byId = candidates.associateBy { it.id }
                 val seen = HashSet<String>()
                 val ordered = mutableListOf<AiSearchVideoResult>()
-                reranked.forEach { item ->
+                validReranked.forEach { item ->
                     val candidate = byId[item.id] ?: return@forEach
                     if (seen.add(candidate.id)) {
                         ordered += AiSearchVideoResult(
