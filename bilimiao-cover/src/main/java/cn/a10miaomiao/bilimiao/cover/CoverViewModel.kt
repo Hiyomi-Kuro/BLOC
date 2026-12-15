@@ -98,7 +98,7 @@ class CoverViewModel(
     fun resolveUrl(url: String) = viewModelScope.launch(Dispatchers.IO) {
         try {
             val res = MiaoHttp(url).awaitCall()
-            val finalUrl = res.request.url.toString()
+            val finalUrl = res.call.request.url.toString()
             val urlInfo = BiliUrlMatcher.findIDByUrl(finalUrl)
             type = urlInfo[0].uppercase()
             id = urlInfo[1]
