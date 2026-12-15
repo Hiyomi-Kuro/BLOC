@@ -62,12 +62,33 @@ jobs:
           path: app-debug.apk
           if-no-files-found: error
 
-      - name: Create GitHub Release
+      - name: Resolve release tag
+        id: release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ steps.version.outputs.name }}"
+          # 同一版本已有 Release 时原地更新，使新编译的 app-debug.apk 替换旧安装包。
+          existing_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,isDraft \
+            --jq '.[] | select(.isDraft == false) | .tagName' \
+            | grep -E "^v${version}-debug(\.|$)" | head -n 1 || true)"
+          if [ -n "$existing_tag" ]; then
+            tag="$existing_tag"
+          else
+            tag="v${version}-debug.${{ github.run_number }}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "发布标签: $tag"
+
+      - name: Create or update GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.name }}-debug.${{ github.run_number }}
-          name: BLOC v${{ steps.version.outputs.name }}-debug.${{ github.run_number }}
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: BLOC ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           body: |
             BLOC Android 调试版自动构建。
 
@@ -76,6 +97,7 @@ jobs:
             - 安装包：`app-debug.apk`
             - 包名：`com.android.bloc`
           files: app-debug.apk
-          generate_release_notes: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
           draft: false
           prerelease: false

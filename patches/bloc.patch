@@ -1,9 +1,9 @@
 diff --git a/.github/workflows/android-debug.yml b/.github/workflows/android-debug.yml
 new file mode 100644
-index 0000000..a20ed76
+index 0000000..f001ecd
 --- /dev/null
 +++ b/.github/workflows/android-debug.yml
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,103 @@
 +name: Build and Release Debug APK
 +
 +on:
@@ -68,12 +68,33 @@ index 0000000..a20ed76
 +          path: app-debug.apk
 +          if-no-files-found: error
 +
-+      - name: Create GitHub Release
++      - name: Resolve release tag
++        id: release
++        if: github.ref == 'refs/heads/main'
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: |
++          version="${{ steps.version.outputs.name }}"
++          # 同一版本已有 Release 时原地更新，使新编译的 app-debug.apk 替换旧安装包。
++          existing_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
++            --json tagName,isDraft \
++            --jq '.[] | select(.isDraft == false) | .tagName' \
++            | grep -E "^v${version}-debug(\.|$)" | head -n 1 || true)"
++          if [ -n "$existing_tag" ]; then
++            tag="$existing_tag"
++          else
++            tag="v${version}-debug.${{ github.run_number }}"
++          fi
++          echo "tag=$tag" >> "$GITHUB_OUTPUT"
++          echo "发布标签: $tag"
++
++      - name: Create or update GitHub Release
 +        if: github.ref == 'refs/heads/main'
 +        uses: softprops/action-gh-release@v2
 +        with:
-+          tag_name: v${{ steps.version.outputs.name }}-debug.${{ github.run_number }}
-+          name: BLOC v${{ steps.version.outputs.name }}-debug.${{ github.run_number }}
++          tag_name: ${{ steps.release.outputs.tag }}
++          name: BLOC ${{ steps.release.outputs.tag }}
++          target_commitish: ${{ github.sha }}
 +          body: |
 +            BLOC Android 调试版自动构建。
 +
@@ -82,7 +103,8 @@ index 0000000..a20ed76
 +            - 安装包：`app-debug.apk`
 +            - 包名：`com.android.bloc`
 +          files: app-debug.apk
-+          generate_release_notes: true
++          overwrite_files: true
++          fail_on_unmatched_files: true
 +          draft: false
 +          prerelease: false
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
@@ -268,10 +290,10 @@ index fcdcc41..7731f42 100644
  /.idea
  .DS_Store
 diff --git a/README.md b/README.md
-index 4399f39..2b5b73b 100644
+index 4399f39..32ae001 100644
 --- a/README.md
 +++ b/README.md
-@@ -1,61 +1,59 @@
+@@ -1,61 +1,60 @@
 -<p align="center">
 -<img width="100px" src="https://10miaomiao.cn/icons/bilimiao_new.png"/>
 -</p>
@@ -344,7 +366,8 @@ index 4399f39..2b5b73b 100644
 +- app 模块 namespace 与源码包：`com.android.bloc`（入口 Activity/Application 均为 `com.android.bloc.*`）
 +- 调试包与发布包使用同一个包名，不再追加 `.dev` 后缀
 +- 修复上游 Ktor 网络层重构后 `bilimiao-cover` 未同步适配导致的编译失败
-+- 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建 GitHub Release
++- 修复 `BiliGRPCHttp` 显式设置 `Transfer-Encoding` 导致 Ktor 抛出 `UnsafeHeaderException`、无法加载视频的问题
++- 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建/更新 GitHub Release
 +
 +上游项目地址：<https://github.com/10miaomiao/bilimiao2>
 +
@@ -369,9 +392,9 @@ index 4399f39..2b5b73b 100644
 +- 推送到 `main` 分支或手动触发 `workflow_dispatch` 时运行
 +- 执行 `./gradlew :app:assembleFullDebug -Pchannel=Github --no-daemon`
 +- 将构建产物命名为 `app-debug.apk` 并上传为 Actions artifact
-+- 在 `main` 分支构建成功时自动创建 GitHub Release，附带 `app-debug.apk`
++- 在 `main` 分支构建成功时自动创建或更新 GitHub Release，附带 `app-debug.apk`
 +
-+Release 标签格式：`v<versionName>-debug.<run_number>`。
++同一版本已有 Release 时会原地更新并覆盖 `app-debug.apk`，不会重复创建新的 Release；首次发布使用的标签格式为 `v<versionName>-debug.<run_number>`。
 +
 +## 上游源码更新
 +
@@ -1006,6 +1029,19 @@ index f1326dc..c94f864 100644
          append("# 转义说明：\n")
          append("# `\\\\` -> `\\`, `\\#` ->  `#`, `\\t` -> TAB(0x09), `\\ `(反斜杠+空格) -> 空格\n")
          append("# upper格式为 `name\\tk1=v2\\tk=v`，也可以为`name k1=v1 k2=v2`，uid为可选字段\n")
+diff --git a/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/network/BiliGRPCHttp.kt b/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/network/BiliGRPCHttp.kt
+index 7479924..5abbc1e 100644
+--- a/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/network/BiliGRPCHttp.kt
++++ b/bilimiao-comm/src/commonMain/kotlin/com/a10miaomiao/bilimiao/comm/network/BiliGRPCHttp.kt
+@@ -87,7 +87,7 @@ class BiliGRPCHttp<ReqT : Message, RespT : Message>(
+             header(BiliHeaders.GRPCAcceptEncodingKey, BiliHeaders.GRPCAcceptEncodingValue)
+             header(BiliHeaders.GRPCTimeOutKey, BiliHeaders.GRPCTimeOutValue)
+             header(BiliHeaders.Envoriment, BiliGRPCConfig.envorienment)
+-            header(BiliHeaders.TransferEncodingKey, BiliHeaders.TransferEncodingValue)
++            // Transfer-Encoding 由 Ktor 引擎自动管理，显式设置会抛 UnsafeHeaderException
+             header(BiliHeaders.TEKey, BiliHeaders.TEValue)
+             header(BiliHeaders.Buvid, BilimiaoCommCore.instance.getBilibiliBuvid())
+             setBody(ByteArrayContent(bodyBytes, grpcContentType))
 diff --git a/bilimiao-comm/src/desktopMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/JvmPlatformContext.kt b/bilimiao-comm/src/desktopMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/JvmPlatformContext.kt
 index 842727c..f8cae84 100644
 --- a/bilimiao-comm/src/desktopMain/kotlin/com/a10miaomiao/bilimiao/comm/platform/JvmPlatformContext.kt

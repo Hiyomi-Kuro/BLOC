@@ -9,7 +9,8 @@ BLOC 是基于 [bilimiao2](https://github.com/10miaomiao/bilimiao2) 源码二次
 - app 模块 namespace 与源码包：`com.android.bloc`（入口 Activity/Application 均为 `com.android.bloc.*`）
 - 调试包与发布包使用同一个包名，不再追加 `.dev` 后缀
 - 修复上游 Ktor 网络层重构后 `bilimiao-cover` 未同步适配导致的编译失败
-- 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建 GitHub Release
+- 修复 `BiliGRPCHttp` 显式设置 `Transfer-Encoding` 导致 Ktor 抛出 `UnsafeHeaderException`、无法加载视频的问题
+- 移除上游的签名发布工作流，改为自动构建 `app-debug.apk` 并创建/更新 GitHub Release
 
 上游项目地址：<https://github.com/10miaomiao/bilimiao2>
 
@@ -34,9 +35,9 @@ BLOC 是基于 [bilimiao2](https://github.com/10miaomiao/bilimiao2) 源码二次
 - 推送到 `main` 分支或手动触发 `workflow_dispatch` 时运行
 - 执行 `./gradlew :app:assembleFullDebug -Pchannel=Github --no-daemon`
 - 将构建产物命名为 `app-debug.apk` 并上传为 Actions artifact
-- 在 `main` 分支构建成功时自动创建 GitHub Release，附带 `app-debug.apk`
+- 在 `main` 分支构建成功时自动创建或更新 GitHub Release，附带 `app-debug.apk`
 
-Release 标签格式：`v<versionName>-debug.<run_number>`。
+同一版本已有 Release 时会原地更新并覆盖 `app-debug.apk`，不会重复创建新的 Release；首次发布使用的标签格式为 `v<versionName>-debug.<run_number>`。
 
 ## 上游源码更新
 

@@ -87,7 +87,7 @@ class BiliGRPCHttp<ReqT : Message, RespT : Message>(
             header(BiliHeaders.GRPCAcceptEncodingKey, BiliHeaders.GRPCAcceptEncodingValue)
             header(BiliHeaders.GRPCTimeOutKey, BiliHeaders.GRPCTimeOutValue)
             header(BiliHeaders.Envoriment, BiliGRPCConfig.envorienment)
-            header(BiliHeaders.TransferEncodingKey, BiliHeaders.TransferEncodingValue)
+            // Transfer-Encoding 由 Ktor 引擎自动管理，显式设置会抛 UnsafeHeaderException
             header(BiliHeaders.TEKey, BiliHeaders.TEValue)
             header(BiliHeaders.Buvid, BilimiaoCommCore.instance.getBilibiliBuvid())
             setBody(ByteArrayContent(bodyBytes, grpcContentType))
