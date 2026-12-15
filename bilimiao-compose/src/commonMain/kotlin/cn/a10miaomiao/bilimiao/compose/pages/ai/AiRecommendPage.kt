@@ -74,6 +74,11 @@ private fun AiRecommendPageContent(viewModel: AiRecommendViewModel) {
 
     var interestText by remember { mutableStateOf(interests.joinToString("，")) }
     var showFeedback by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(interests) {
+        if (interestText.isBlank() && interests.isNotEmpty()) {
+            interestText = interests.joinToString("，")
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
