@@ -112,10 +112,10 @@ private fun AiSearchPageContent(viewModel: AiSearchViewModel, initialQuery: Stri
                     placeholder = { Text("例如：找一些讲解肠道菌群与炎症性肠病关系的视频") },
                     maxLines = 3,
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     AiSearchMode.entries.forEach { searchMode ->
                         FilterChip(
@@ -125,9 +125,10 @@ private fun AiSearchPageContent(viewModel: AiSearchViewModel, initialQuery: Stri
                         )
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Button(enabled = !loading && query.isNotBlank(), onClick = ::doSearch) {
                         Text(if (loading) "搜索中…" else "搜索")

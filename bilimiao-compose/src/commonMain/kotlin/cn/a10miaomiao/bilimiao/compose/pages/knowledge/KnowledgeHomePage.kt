@@ -210,7 +210,7 @@ private fun KnowledgeHomePageContent(viewModel: KnowledgeHomeViewModel) {
                     }
                     TextButton(onClick = viewModel::openSettings) { Text("AI 设置") }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {

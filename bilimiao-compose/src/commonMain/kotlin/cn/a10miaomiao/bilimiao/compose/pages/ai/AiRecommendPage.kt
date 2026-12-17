@@ -105,7 +105,7 @@ private fun AiRecommendPageContent(viewModel: AiRecommendViewModel) {
                     label = { Text("我的兴趣主题（逗号分隔）") },
                     placeholder = { Text("例如：Kotlin，医学科普，肠道菌群") },
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {

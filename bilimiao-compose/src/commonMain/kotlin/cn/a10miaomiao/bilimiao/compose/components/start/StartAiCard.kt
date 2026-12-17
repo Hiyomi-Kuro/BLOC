@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +51,7 @@ fun StartAiCard(
                     text = "知识库",
                     onClick = onKnowledgeClick,
                 )
-                HorizontalDivider(
+                VerticalDivider(
                     modifier = Modifier.height(20.dp),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
                 )
@@ -60,7 +60,7 @@ fun StartAiCard(
                     text = "AI 搜索",
                     onClick = onSearchClick,
                 )
-                HorizontalDivider(
+                VerticalDivider(
                     modifier = Modifier.height(20.dp),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
                 )

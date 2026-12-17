@@ -261,7 +261,10 @@ private fun AiAnalysisPageContent(viewModel: AiAnalysisViewModel) {
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     AiSourceScope.entries.forEach { scope ->
                         FilterChip(
                             selected = sourceScope == scope,

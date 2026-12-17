@@ -2,6 +2,8 @@ package cn.a10miaomiao.bilimiao.compose.pages.knowledge
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -168,6 +170,7 @@ private class ReviewViewModel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReviewPageContent(viewModel: ReviewViewModel) {
     PageConfig(title = "复习卡片")
@@ -211,7 +214,10 @@ private fun ReviewPageContent(viewModel: ReviewViewModel) {
                         .padding(vertical = 6.dp),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 OutlinedButton(
                     onClick = {
                         reviewAll = false
