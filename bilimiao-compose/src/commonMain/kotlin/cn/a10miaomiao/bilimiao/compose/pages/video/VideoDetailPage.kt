@@ -207,10 +207,7 @@ private fun VideoDetailPageContent(
     )
 
     val scope = rememberCoroutineScope()
-    val chainScrollableLayoutState = rememberChainScrollableLayoutState(
-        maxScrollPosition = headerHeight,
-        minScrollPosition = windowInsets.topDp.dp,
-    )
+    val chainScrollableLayoutState = rememberChainScrollableLayoutState()
 //    val saveableStateHolder = rememberSaveableStateHolder()
 
     val replyListState = rememberLazyListState()
@@ -228,6 +225,7 @@ private fun VideoDetailPageContent(
         chainScrollableLayoutState = chainScrollableLayoutState,
         twoColumnMinWidth = 600.dp,
         topContentHeight = headerHeight,
+        minScrollPosition = windowInsets.topDp.dp,
         rightColumnMaxWidth = 400.dp,
         leftContent = { orientation, innerPadding ->
             if (orientation == Orientation.Vertical) {

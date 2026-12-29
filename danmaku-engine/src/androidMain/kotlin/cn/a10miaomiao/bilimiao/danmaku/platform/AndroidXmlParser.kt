@@ -13,12 +13,14 @@ actual fun parseBiliDanmakuXml(
     onCharacters: (text: String) -> Unit
 ) {
     val factory = SAXParserFactory.newInstance()
+    factory.isNamespaceAware = true
     val parser = factory.newSAXParser()
     val handler = object : DefaultHandler() {
         override fun startElement(uri: String?, localName: String, qName: String?, attributes: Attributes) {
             val attrMap = mutableMapOf<String, String>()
             for (i in 0 until attributes.length) {
-                attrMap[attributes.getLocalName(i) ?: attributes.getQName(i)] = attributes.getValue(i)
+                val key = attributes.getLocalName(i).ifEmpty { attributes.getQName(i) }
+                attrMap[key] = attributes.getValue(i)
             }
             onElementStart(uri, localName, qName, attrMap)
         }

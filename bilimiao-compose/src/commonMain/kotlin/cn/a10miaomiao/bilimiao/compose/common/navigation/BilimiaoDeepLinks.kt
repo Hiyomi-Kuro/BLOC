@@ -39,119 +39,124 @@ object BilimiaoDeepLinks {
     /**
      * 所有声明式深链接 matcher。顺序不重要，首个匹配生效。
      */
-    val matchers: List<DeepLinkMatcher<NavKey, *>> = listOf(
-        // 视频
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://video/{id}"),
-            serializer = serializer<VideoDetailPage>(),
-        ),
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilibili://video/{id}"),
-            serializer = serializer<VideoDetailPage>(),
-        ),
-        // 用户
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://user/{id}"),
-            serializer = serializer<UserSpacePage>(),
-        ),
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilibili://author/{id}"),
-            serializer = serializer<UserSpacePage>(),
-        ),
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilibili://space/{id}"),
-            serializer = serializer<UserSpacePage>(),
-        ),
-        // 番剧（path + query 参数组合）
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://bangumi/{id}?epId={epId}&mediaId={mediaId}"),
-            serializer = serializer<BangumiDetailPage>(),
-        ),
-        // 动态
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilibili://following/detail/{id}"),
-            serializer = serializer<DynamicDetailPage>(),
-        ),
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilibili://opus/detail/{id}"),
-            serializer = serializer<DynamicOpusPage>(),
-        ),
-        // 排行榜
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilibili://rank"),
-            serializer = serializer<RankPage>(),
-        ),
-        // 下载
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://download"),
-            serializer = serializer<DownloadListPage>(),
-        ),
-        // 设置
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://setting"),
-            serializer = serializer<SettingPage>(),
-        ),
-        // 我的
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://mine/bangumi"),
-            serializer = serializer<MyBangumiPage>(),
-        ),
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://mine/follow"),
-            serializer = serializer<MyFollowPage>(),
-        ),
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://mine/history"),
-            serializer = serializer<HistoryPage>(),
-        ),
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://mine/watchlater"),
-            serializer = serializer<WatchLaterPage>(),
-        ),
-        // 收藏
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://user/favourite"),
-            serializer = serializer<UserFavouritePage>(),
-        ),
-        // 评论
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://comment/{id}"),
-            serializer = serializer<ReplyDetailListPage>(),
-        ),
-        // 歌词
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://lyric"),
-            serializer = serializer<LyricPage>(),
-        ),
-        // 搜索（query 参数）
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilibili://search?keyword={keyword}"),
-            serializer = serializer<SearchResultPage>(),
-        ),
-        // H5 登录
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://h5login"),
-            serializer = serializer<H5LoginPage>(),
-        ),
-        // 手机验证
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://tel-verify?code={code}&requestId={requestId}&source={source}"),
-            serializer = serializer<TelVerifyPage>(),
-        ),
-        // Web
-        UriDeepLinkMatcher(
-            uriPattern = DeepLinkUri("bilimiao://web?url={url}"),
-            serializer = serializer<WebPage>(),
-        ),
-    )
+    val matchers: List<DeepLinkMatcher<NavKey, *>> by lazy {
+        listOf(
+            // 视频
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://video/{id}"),
+                serializer = serializer<VideoDetailPage>(),
+            ),
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilibili://video/{id}"),
+                serializer = serializer<VideoDetailPage>(),
+            ),
+            // 用户
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://user/{id}"),
+                serializer = serializer<UserSpacePage>(),
+            ),
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilibili://author/{id}"),
+                serializer = serializer<UserSpacePage>(),
+            ),
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilibili://space/{id}"),
+                serializer = serializer<UserSpacePage>(),
+            ),
+            // 番剧（path + query 参数组合）
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://bangumi/{id}?epId={epId}&mediaId={mediaId}"),
+                serializer = serializer<BangumiDetailPage>(),
+            ),
+            // 动态
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilibili://following/detail/{id}"),
+                serializer = serializer<DynamicDetailPage>(),
+            ),
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilibili://opus/detail/{id}"),
+                serializer = serializer<DynamicOpusPage>(),
+            ),
+            // 排行榜
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilibili://rank"),
+                serializer = serializer<RankPage>(),
+            ),
+            // 下载
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://download"),
+                serializer = serializer<DownloadListPage>(),
+            ),
+            // 设置
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://setting"),
+                serializer = serializer<SettingPage>(),
+            ),
+            // 我的
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://mine/bangumi"),
+                serializer = serializer<MyBangumiPage>(),
+            ),
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://mine/follow"),
+                serializer = serializer<MyFollowPage>(),
+            ),
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://mine/history"),
+                serializer = serializer<HistoryPage>(),
+            ),
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://mine/watchlater"),
+                serializer = serializer<WatchLaterPage>(),
+            ),
+            // 收藏
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://user/favourite"),
+                serializer = serializer<UserFavouritePage>(),
+            ),
+            // 评论
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://comment/{id}"),
+                serializer = serializer<ReplyDetailListPage>(),
+            ),
+            // 歌词
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://lyric"),
+                serializer = serializer<LyricPage>(),
+            ),
+            // 搜索（query 参数）
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilibili://search?keyword={keyword}"),
+                serializer = serializer<SearchResultPage>(),
+            ),
+            // H5 登录
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://h5login"),
+                serializer = serializer<H5LoginPage>(),
+            ),
+            // 手机验证
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://tel-verify?code={code}&requestId={requestId}&source={source}"),
+                serializer = serializer<TelVerifyPage>(),
+            ),
+            // Web
+            UriDeepLinkMatcher(
+                uriPattern = DeepLinkUri("bilimiao://web?url={url}"),
+                serializer = serializer<WebPage>(),
+            ),
+        )
+    }
 
     /**
      * 用声明式 matcher 解析 URI，返回匹配的 [NavKey] 或 null。
      * 复杂规则（BV/av/ss/ep/md 号）不在此处理，由 [BilibiliNavigation.resolveUri] fallback。
      */
     fun match(url: String): NavKey? {
+        // Android JVM 单元测试中的 android.net.Uri 是桩实现，DeepLinkUri 初始化会失败；
+        // 此时返回 null，让调用方走纯 Kotlin 的轻量解析逻辑，真机行为不受影响。
+        val deepLinkMatchers = runCatching { matchers }.getOrNull() ?: return null
         val request = DeepLinkRequest(url)
-        return matchers.firstNotNullOfOrNull { matcher ->
+        return deepLinkMatchers.firstNotNullOfOrNull { matcher ->
             matcher.match(request)?.key
         }
     }

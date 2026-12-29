@@ -10,6 +10,7 @@ import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlaybackState
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlaybackStatus
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerSourceState
 import com.a10miaomiao.bilimiao.comm.proxy.ProxyServerInfo
+import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +53,58 @@ import org.openani.mediamp.source.UriMediaData
  * 自动连播）通过 [onPlaybackCompleted] 回调交给当前存活的 [PlayerDelegateImpl]，
  * 并在其销毁时注销。
  */
+/**
+ * 定时关闭计时模式
+ */
+enum class AutoStopTimerMode(
+    val label: String,
+    val description: String,
+) {
+    /** 实际经过的时间（墙钟时间，无论是否暂停或缓冲都会继续倒计时） */
+    ELAPSED_TIME(
+        label = "实际经过时间",
+        description = "按现实时间持续倒计时，暂停或缓冲时也会继续计时",
+    ),
+
+    /** 实际播放的时间（仅在视频播放中倒计时，暂停或缓冲时暂停计时） */
+    PLAYING_TIME(
+        label = "实际播放时间",
+        description = "仅在视频播放中倒计时，暂停或缓冲时会暂停计时",
+    ),
+}
+
+/**
+ * 定时关闭状态（不可变快照）
+ */
+data class AutoStopTimerState(
+    /** 总定时时长（秒，0 表示关闭） */
+    val durationSeconds: Int = 0,
+    /** 剩余时长（秒，0 表示未开启或已结束） */
+    val remainingSeconds: Int = 0,
+    /** 计时模式（默认按实际经过时间倒计时） */
+    val mode: AutoStopTimerMode = AutoStopTimerMode.ELAPSED_TIME,
+) {
+    /** 定时关闭是否处于生效倒计时中 */
+    val isActive: Boolean
+        get() = durationSeconds > 0 && remainingSeconds > 0
+
+    /** 剩余时间比例（0f..1f） */
+    val progress: Float
+        get() = if (isActive) {
+            (remainingSeconds.toFloat() / durationSeconds.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+    /** 格式化剩余时间为 `m:ss`（未开启时返回 null） */
+    fun formatRemaining(): String? {
+        if (!isActive) return null
+        val min = remainingSeconds / 60
+        val sec = remainingSeconds % 60
+        return "${min}:${sec.toString().padStart(2, '0')}"
+    }
+}
+
 class PlayerSession {
 
     /** 当前播放器实例（进程内唯一，由 [PlayerDelegateImpl.createPlayer] 创建一次） */
@@ -86,6 +139,66 @@ class PlayerSession {
     /** 画中画（应用外小窗）状态：由平台层 Activity 回调驱动 */
     val pictureInPictureFlow = MutableStateFlow(false)
     val pictureInPicture: StateFlow<Boolean> = pictureInPictureFlow.asStateFlow()
+
+    /** 定时关闭状态（合并总时长、剩余时间与计时模式，确保原子更新） */
+    private val _autoStopTimerFlow = MutableStateFlow(AutoStopTimerState())
+    val autoStopTimerFlow: StateFlow<AutoStopTimerState> = _autoStopTimerFlow.asStateFlow()
+
+    /** 定时关闭倒计时任务 */
+    private var autoStopJob: Job? = null
+
+    /**
+     * 切换定时关闭计时模式（切换后立即对当前倒计时生效）
+     */
+    fun setAutoStopMode(mode: AutoStopTimerMode) {
+        _autoStopTimerFlow.update { it.copy(mode = mode) }
+    }
+
+    /**
+     * 设置定时关闭播放时长（秒）
+     *
+     * 任务归会话所有，因此 Activity 重建不会中断倒计时；传入 `<= 0` 时取消定时关闭。
+     */
+    fun setAutoStopDuration(durationSeconds: Int, mode: AutoStopTimerMode? = null) {
+        autoStopJob?.cancel()
+        autoStopJob = null
+        val normalized = durationSeconds.coerceAtLeast(0)
+        _autoStopTimerFlow.update { current ->
+            current.copy(
+                durationSeconds = normalized,
+                remainingSeconds = normalized,
+                mode = mode ?: current.mode,
+            )
+        }
+        if (normalized == 0) {
+            return
+        }
+        autoStopJob = coroutineScope.launch {
+            var remaining = normalized
+            while (isActive && remaining > 0) {
+                delay(1000L)
+                val shouldTick = when (_autoStopTimerFlow.value.mode) {
+                    AutoStopTimerMode.ELAPSED_TIME -> true
+                    AutoStopTimerMode.PLAYING_TIME -> playbackStateFlow.value.status == PlaybackStatus.Playing
+                }
+                if (shouldTick) {
+                    remaining--
+                    _autoStopTimerFlow.update { it.copy(remainingSeconds = remaining) }
+                }
+            }
+            if (isActive && remaining <= 0) {
+                autoStopJob = null
+                _autoStopTimerFlow.update {
+                    it.copy(
+                        durationSeconds = 0,
+                        remainingSeconds = 0,
+                    )
+                }
+                mediampPlayer?.pause()
+                GlobalToaster.show("定时关闭时间已到，已暂停播放")
+            }
+        }
+    }
 
     /**
      * 播放会话协程作用域：与进程同寿命。
@@ -146,7 +259,10 @@ class PlayerSession {
             savedQuality?.let { quality = it }
             qualityResolved = true
         }
-        savedFnval?.let { fnval = it }
+        savedFnval?.let {
+            // 兼容历史遗留值 2（旧版将 PLAYER_FNVAL_MP4 误设为 2，实际 B站 API 中 1 才是 MP4）
+            fnval = if (it == SettingConstants.PLAYER_FNVAL_FLV) SettingConstants.PLAYER_FNVAL_MP4 else it
+        }
         decoder = savedDecoder ?: SettingConstants.PLAYER_DECODER_DEFAULT
     }
 
@@ -258,6 +374,20 @@ class PlayerSession {
     var audioFocusEnabled: Boolean = true
         private set
 
+    /**
+     * 播放顺序设置缓存（见 [SettingPreferences.PlayerOrder]）
+     *
+     * 供通知栏控制器与切歌方法同步读取循环/连播策略。
+     */
+    var playerOrder: Int = SettingConstants.PLAYER_ORDER_DEFAULT
+        private set
+
+    /**
+     * 随机播放开关缓存（见 [SettingPreferences.PlayerOrderRandom]）
+     */
+    var playerOrderRandom: Boolean = false
+        private set
+
     /** 应用是否处于后台（由 [PlayerDelegateImpl.onStart]/[PlayerDelegateImpl.onStop] 维护） */
     var inBackground: Boolean = false
 
@@ -268,7 +398,7 @@ class PlayerSession {
     private var settingsJob: Job? = null
 
     /**
-     * 监听「后台播放 / 占用音频焦点」设置，刷新缓存并同步到播放器
+     * 监听播放设置，刷新缓存并同步到播放器
      *
      * 幂等：重复调用只保留一个监听协程。音频焦点开关变化时立即应用到当前播放器
      * （media3 的 `setAudioAttributes(..., handleAudioFocus)` 支持运行时切换，无需重建播放器）。
@@ -278,6 +408,8 @@ class PlayerSession {
         settingsJob = coroutineScope.launch {
             appDataStore.data.collect { preferences ->
                 backgroundPlayEnabled = preferences[SettingPreferences.PlayerBackground] ?: true
+                playerOrder = preferences[SettingPreferences.PlayerOrder] ?: SettingConstants.PLAYER_ORDER_DEFAULT
+                playerOrderRandom = preferences[SettingPreferences.PlayerOrderRandom] ?: false
                 val audioFocus = preferences[SettingPreferences.PlayerAudioFocus] ?: true
                 if (audioFocus != audioFocusEnabled) {
                     audioFocusEnabled = audioFocus

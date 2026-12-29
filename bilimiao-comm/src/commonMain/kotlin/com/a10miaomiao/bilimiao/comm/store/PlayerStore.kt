@@ -1,7 +1,9 @@
 package com.a10miaomiao.bilimiao.comm.store
 
 import androidx.lifecycle.ViewModel
+import com.a10miaomiao.bilimiao.comm.delegate.player.AutoStopTimerMode
 import com.a10miaomiao.bilimiao.comm.delegate.player.BasePlayerSource
+import com.a10miaomiao.bilimiao.comm.delegate.player.PlayerSession
 import com.a10miaomiao.bilimiao.comm.entity.ResultInfo
 import com.a10miaomiao.bilimiao.comm.entity.player.PlayListFrom
 import com.a10miaomiao.bilimiao.comm.entity.player.PlayListInfo
@@ -44,9 +46,9 @@ class PlayerStore(override val di: DI) :
         var cover: String = "",
     )
 
-    val autoStopDurationFlow = MutableStateFlow(0)
+    val autoStopTimerFlow = PlayerSession.shared.autoStopTimerFlow
 
-    val autoStopDuration get() = autoStopDurationFlow.value
+    val autoStopTimer get() = autoStopTimerFlow.value
 
     override val stateFlow = MutableStateFlow(State())
     override fun copyState() = state.copy()
@@ -135,24 +137,71 @@ class PlayerStore(override val di: DI) :
                 while (randomPosition == currentPosition) {
                     randomPosition = (0 until listSize).random()
                 }
-                val nextVideo = playList.items[randomPosition]
-                return nextVideo
+                return playList.items[randomPosition]
             }
-            if (currentPosition != -1
-                && currentPosition < listSize - 1
-            ) {
-                val nextVideo = playList.items[currentPosition + 1]
-                return nextVideo
+            if (currentPosition != -1 && currentPosition < listSize - 1) {
+                return playList.items[currentPosition + 1]
             } else if (isLoop) {
-                val nextVideo = playList.items[0]
-                return nextVideo
+                return playList.items[0]
             }
         }
         return null
     }
 
-    fun setAutoStopDuration(duration: Int) {
-        autoStopDurationFlow.value = duration
+    fun previousVideo(
+        isRandom: Boolean,
+        isLoop: Boolean,
+    ): PlayListItemInfo? {
+        val playList = playListStore.state
+        if (!playList.isEmpty()) {
+            val currentPosition = getPlayListCurrentPosition()
+            val listSize = playList.items.size
+            if (isRandom && listSize > 1) {
+                var randomPosition = (0 until listSize).random()
+                while (randomPosition == currentPosition) {
+                    randomPosition = (0 until listSize).random()
+                }
+                return playList.items[randomPosition]
+            }
+            if (currentPosition > 0) {
+                return playList.items[currentPosition - 1]
+            } else if (isLoop) {
+                return playList.items[listSize - 1]
+            }
+        }
+        return null
+    }
+
+    fun hasNextVideo(
+        isRandom: Boolean,
+        isLoop: Boolean,
+    ): Boolean {
+        val playList = playListStore.state
+        if (playList.isEmpty()) return false
+        val listSize = playList.items.size
+        if (isRandom && listSize > 1) return true
+        val currentPosition = getPlayListCurrentPosition()
+        return (currentPosition != -1 && currentPosition < listSize - 1) || isLoop
+    }
+
+    fun hasPreviousVideo(
+        isRandom: Boolean,
+        isLoop: Boolean,
+    ): Boolean {
+        val playList = playListStore.state
+        if (playList.isEmpty()) return false
+        val listSize = playList.items.size
+        if (isRandom && listSize > 1) return true
+        val currentPosition = getPlayListCurrentPosition()
+        return currentPosition > 0 || isLoop
+    }
+
+    fun setAutoStopDuration(duration: Int, mode: AutoStopTimerMode? = null) {
+        PlayerSession.shared.setAutoStopDuration(duration, mode)
+    }
+
+    fun setAutoStopMode(mode: AutoStopTimerMode) {
+        PlayerSession.shared.setAutoStopMode(mode)
     }
 }
 

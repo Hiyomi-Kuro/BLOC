@@ -69,8 +69,10 @@ git diff
 
 脚本会：
 
-1. 拉取 `10miaomiao/bilimiao2` 的 `master` 最新提交到 `.tmp/bilimiao2`
-2. 在 `.tmp/upstream-sync` 中展开上游源码并应用 `patches/bloc.patch`
-3. 用应用补丁后的结果更新当前项目（保留 `.git` 和 `.tmp`）
+1. 检查 BLOC 工作区是否干净，并预检补丁必须包含完整 BLOC 定制（AI 功能、固定签名等）
+2. 拉取 `10miaomiao/bilimiao2` 的 `master` 最新提交到 `.tmp/bilimiao2` 并记录 commit SHA
+3. 在 `.tmp/upstream-sync` 中展开上游源码并预检、应用完整的 `patches/bloc.patch`
+4. 将跟踪文件备份到 `.tmp/sync-backups/` 后更新当前项目（保留 `.git`、`.tmp`、`.gradle`、`build` 以及未跟踪的独立模块）
+5. 输出上游 SHA、修改文件数（新增/修改/删除）和冲突处理结果
 
-如果上游改动了 BLOC 定制涉及的文件导致补丁冲突，脚本会直接退出且不修改项目文件；此时需要根据冲突更新 `patches/bloc.patch` 后重试。同步完成后，检查差异、本地构建验证，再提交并推送到 `main` 分支触发新的调试包发布。
+如果上游改动了 BLOC 定制涉及的文件导致补丁冲突，脚本会直接退出且不修改项目文件；如果写入阶段失败会自动回滚备份。此时需要根据冲突更新 `patches/bloc.patch` 后重试。同步完成后，检查差异、本地构建验证，再提交并推送到 `main` 分支触发新的调试包发布。

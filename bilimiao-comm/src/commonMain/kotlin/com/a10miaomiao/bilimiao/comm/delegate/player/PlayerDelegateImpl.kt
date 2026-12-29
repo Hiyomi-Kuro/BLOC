@@ -468,15 +468,21 @@ class PlayerDelegateImpl(
             }
             trimmed.startsWith("[dash-mpd]") -> {
                 // [dash-mpd] 格式: [dash-mpd]\n<videoUrl>\n<mpdXml>
+                // DashSource 生成的 MPD 中视频 <BaseURL> 为空、音频 <BaseURL> 包含真实音频流地址；
+                // 直接提取音频地址转为 MERGING / SINGLE，保留防盗链 headers 并跨 Android/Desktop/iOS 三端统一播放。
                 val content = trimmed.removePrefix("[dash-mpd]").trim()
                 val lines = content.lines().filter { it.isNotBlank() }
                 val videoUrl = lines.firstOrNull() ?: throw Exception("未找到视频流地址")
                 val mpdXml = lines.drop(1).joinToString("\n").trim()
-                if (mpdXml.isNotBlank()) {
+                val audioUrl = Regex("<BaseURL>([^<]+)</BaseURL>")
+                    .findAll(mpdXml)
+                    .map { it.groupValues[1].trim().replace("&amp;", "&") }
+                    .firstOrNull { it.isNotBlank() }
+                if (audioUrl != null) {
                     ResolvedPlayback(
                         videoUrl = videoUrl,
-                        format = PlaybackFormat.TEMP_MPD,
-                        mpdContent = mpdXml,
+                        audioUrl = audioUrl,
+                        format = PlaybackFormat.MERGING,
                     )
                 } else {
                     ResolvedPlayback(videoUrl = videoUrl)
@@ -707,10 +713,42 @@ class PlayerDelegateImpl(
         loadAndPlay(source, reloadSubtitle = false, restoreHistory = false)
     }
 
+    override fun playPrevious() {
+        val source = _sourceState.value.currentSource ?: return
+        source.previous()?.let {
+            openPlayer(it)
+            return
+        }
+        val isLoop = session.playerOrder and SettingConstants.PLAYER_ORDER_LOOP != 0
+        playerStore.previousVideo(session.playerOrderRandom, isLoop)?.let {
+            openPlayer(it.toVideoPlayerSource())
+        }
+    }
+
     override fun playNext() {
         val source = _sourceState.value.currentSource ?: return
-        val next = source.next() ?: return
-        openPlayer(next)
+        source.next()?.let {
+            openPlayer(it)
+            return
+        }
+        val isLoop = session.playerOrder and SettingConstants.PLAYER_ORDER_LOOP != 0
+        playerStore.nextVideo(session.playerOrderRandom, isLoop)?.let {
+            openPlayer(it.toVideoPlayerSource())
+        }
+    }
+
+    override fun hasPrevious(): Boolean {
+        val source = _sourceState.value.currentSource ?: return false
+        if (source.previous() != null) return true
+        val isLoop = session.playerOrder and SettingConstants.PLAYER_ORDER_LOOP != 0
+        return playerStore.hasPreviousVideo(session.playerOrderRandom, isLoop)
+    }
+
+    override fun hasNext(): Boolean {
+        val source = _sourceState.value.currentSource ?: return false
+        if (source.next() != null) return true
+        val isLoop = session.playerOrder and SettingConstants.PLAYER_ORDER_LOOP != 0
+        return playerStore.hasNextVideo(session.playerOrderRandom, isLoop)
     }
 
     override fun retry() {
@@ -751,6 +789,7 @@ class PlayerDelegateImpl(
         segmentDurations = emptyList()
         currentSegmentIndex = 0
         segmentOffsetMs = 0L
+        session.setAutoStopDuration(0)
         playerStore.clearPlayerInfo()
         fullscreenController.smallScreen()
         onShowPlayerChanged?.invoke(false)

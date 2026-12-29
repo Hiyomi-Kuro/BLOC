@@ -11,6 +11,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
@@ -22,7 +26,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -30,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PictureInPicture
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -97,6 +104,7 @@ import cn.a10miaomiao.bilimiao.compose.components.status.BiliAnimTV
 import cn.a10miaomiao.bilimiao.compose.pages.bangumi.BangumiEpisodesPage
 import cn.a10miaomiao.bilimiao.compose.pages.player.SendDanmakuPage
 import cn.a10miaomiao.bilimiao.compose.pages.playlist.PlayListPage
+import cn.a10miaomiao.bilimiao.compose.pages.setting.AutoStopTimerPage
 import cn.a10miaomiao.bilimiao.compose.pages.setting.DanmakuDisplaySettingPage
 import cn.a10miaomiao.bilimiao.compose.pages.setting.VideoSettingPage
 import cn.a10miaomiao.bilimiao.compose.pages.video.VideoPagesPage
@@ -118,6 +126,7 @@ import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlaybackStatus
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.PlayerSourceInfo
 import com.a10miaomiao.bilimiao.comm.delegate.player.entity.SubtitleSourceInfo
 import com.a10miaomiao.bilimiao.comm.store.PlayListStore
+import com.a10miaomiao.bilimiao.comm.store.PlayerStore
 import com.a10miaomiao.bilimiao.comm.store.UserStore
 import com.a10miaomiao.bilimiao.comm.toast.GlobalToaster
 import kotlinx.coroutines.flow.map
@@ -214,6 +223,9 @@ fun BiliVideoScaffold(
 
     // 播放器控制依赖的服务（通过 Kodein 注入）
     val userStore: UserStore by rememberInstance()
+    val playerStore: PlayerStore by rememberInstance()
+    val autoStopTimer by playerStore.autoStopTimerFlow.collectAsState()
+    val autoStopTimerText = autoStopTimer.formatRemaining()
     val bottomSheetState: BottomSheetState by rememberInstance()
     // 播放列表入口暂时关闭，需要时连同下方 actions 中的入口一起取消注释
 //    val playListStore: PlayListStore by rememberInstance()
@@ -338,6 +350,13 @@ fun BiliVideoScaffold(
     }
 
     val playerState = LocalPlayerState.current
+    // 把当前视频真实宽高比同步到 PlayerState，供竖屏小屏按比例自动展开
+    LaunchedEffect(playbackInfo?.width, playbackInfo?.height, playerState) {
+        val info = playbackInfo ?: return@LaunchedEffect
+        if (playerState != null && info.width > 0 && info.height > 0) {
+            playerState.setPlayerVideoRatio(info.screenProportion)
+        }
+    }
     // 显示模式由宿主布局判定后下发（落点是否在屏幕内等条件都已在彼处算好），
     // 这里直接沿用，避免重复判定造成两边不一致
     val displayMode = localPlayerDisplayMode()
@@ -449,7 +468,13 @@ fun BiliVideoScaffold(
     val fullModeMenuAlwaysOnRequester = rememberAlwaysOnRequester(controllerState, "fullscreenModeMenu")
     // 「更多」菜单（含二级菜单）展开期间同样需要保持常显
     val moreMenuAlwaysOnRequester = rememberAlwaysOnRequester(controllerState, "moreMenu")
-    var isLocked by remember { mutableStateOf(false) }
+    val isLocked = playerState.gestureLocked
+    // 播放器销毁时重置锁屏状态，避免下次打开仍处于锁定状态
+    DisposableEffect(playerState) {
+        onDispose {
+            playerState.setGestureLocked(false)
+        }
+    }
     val indicatorState = rememberGestureIndicatorState()
 
     // 全屏播放时控制系统栏（状态栏/导航条）的显示与隐藏：
@@ -460,19 +485,23 @@ fun BiliVideoScaffold(
     // 操作同一平台实现；前景色由 ComposeScaffold 依据播放器模式/深色主题控制，此处不触碰。
     val systemBarsController = LocalSystemBarsController.current
     val controllerVisibility = controllerState.visibility
-    DisposableEffect(isFullscreen, isLocked, controllerVisibility) {
-        val controllerActive = !isLocked &&
-            (controllerVisibility.topBar || controllerVisibility.bottomBar)
+    val controllerActive = !isLocked &&
+        (controllerVisibility.topBar || controllerVisibility.bottomBar)
+    // 仅在退出全屏或组件卸载时恢复系统栏（状态栏 + 导航栏），避免控制器显隐切换时先 show(systemBars) 导致导航栏闪现
+    DisposableEffect(isFullscreen, systemBarsController) {
+        if (!isFullscreen) {
+            systemBarsController.restoreSystemBars()
+        }
+        onDispose {
+            systemBarsController.restoreSystemBars()
+        }
+    }
+    LaunchedEffect(isFullscreen, controllerActive, systemBarsController) {
         if (isFullscreen) {
             systemBarsController.setSystemBarsVisible(
                 statusBarVisible = controllerActive,
                 navigationBarVisible = false,
             )
-        } else {
-            systemBarsController.restoreSystemBars()
-        }
-        onDispose {
-            systemBarsController.restoreSystemBars()
         }
     }
 
@@ -582,12 +611,19 @@ fun BiliVideoScaffold(
             audioController = audioController,
             gestureIndicatorState = indicatorState,
             onToggleFullscreen = onToggleFullscreen,
-            onExitFullscreen = onExitFullscreen,
+            onExitFullscreen = {
+                // 读取实时锁屏状态，避免组合期快照导致 Esc 绕过锁定退出全屏
+                if (!playerState.gestureLocked) {
+                    onExitFullscreen()
+                }
+            },
             isFullscreen = { isFullscreen },
         )
 
         VideoScaffold(
             expanded = expandedLayout,
+            // 竖屏小屏高度已由 ComposeScaffold 按视频比例与滚动收缩精确控制，内部直接铺满容器
+            maintainAspectRatio = !expandedLayout && displayMode != PlayerDisplayMode.EmbeddedPortrait,
             modifier = modifier,
             controllerState = controllerState,
             // 画中画窗口内控制器全部隐藏（手势层同步关闭），仅显示画面/弹幕/字幕；
@@ -598,14 +634,46 @@ fun BiliVideoScaffold(
             // min(宽, 高)、距底按画面高度；控制器显示时仍避让到底栏上方）
             subtitleStyle = subtitleStyle,
             topBar = {
-                PlayerTopBar(
-                    title = currentSource?.title ?: "",
-                    isFullscreen = displayMode == PlayerDisplayMode.Fullscreen,
-                    onExitFullscreen = onExitFullscreen,
-                    onClose = onBack,
-                    actions = {
-                        // 小屏（非全屏）播放器顶栏空间有限，选集/播放列表入口只在全屏控制器中显示
-                        if (isFullscreen) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val showTopBarAutoStop = maxWidth >= 520.dp
+                    Column {
+                        PlayerFullscreenStatusBar(visible = isFullscreen)
+                        PlayerTopBar(
+                            title = currentSource?.title ?: "",
+                            isFullscreen = displayMode == PlayerDisplayMode.Fullscreen,
+                            onExitFullscreen = onExitFullscreen,
+                            onClose = onBack,
+                            actions = {
+                            // 小屏（非全屏）播放器顶栏空间有限，定时倒计时、选集/播放列表入口只在全屏控制器中显示
+                            if (isFullscreen) {
+                                // 全屏且横向空间足够时，在顶栏显示定时播放倒计时入口
+                                if (autoStopTimerText != null && showTopBarAutoStop) {
+                                    Surface(
+                                        onClick = { bottomSheetState.open(AutoStopTimerPage()) },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.65f),
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Timer,
+                                                contentDescription = "定时关闭",
+                                                modifier = Modifier.size(15.dp),
+                                                tint = LocalContentColor.current,
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = autoStopTimerText,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = LocalContentColor.current,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
                             // 选集入口（分P / 剧集），对齐旧版播放器顶栏的拓展按钮
                             episodeEntryText?.let { text ->
                                 PlayerControllerDefaults.SelectEpisodeIcon(
@@ -660,6 +728,11 @@ fun BiliVideoScaffold(
                             },
                         )
                         PlayerMoreActionsButton(
+                            onAutoStopTimer = {
+                                // 以 bottom sheet 弹出定时关闭设置
+                                bottomSheetState.open(AutoStopTimerPage())
+                            },
+                            autoStopTimerValue = autoStopTimerText,
                             onVideoSetting = {
                                 // 以 bottom sheet 弹出播放设置（对齐旧版行为）
                                 bottomSheetState.open(VideoSettingPage())
@@ -685,6 +758,8 @@ fun BiliVideoScaffold(
                         )
                     },
                 )
+                    }
+                }
             },
             video = {
                 // 16:9 / 4:3 时把画面框按目标比例居中（对齐旧版 GSY 的测量逻辑：
@@ -754,6 +829,17 @@ fun BiliVideoScaffold(
                         },
                         onToggleFullscreen = onToggleFullscreen,
                         onExitFullscreen = onExitFullscreen,
+                        onTapPlayer = if (
+                            displayMode == PlayerDisplayMode.EmbeddedPortrait &&
+                            playerState?.portraitCollapsed == true
+                        ) {
+                            {
+                                playerState.requestExpandPortrait()
+                                true
+                            }
+                        } else {
+                            null
+                        },
                         gestureIndicatorState = indicatorState,
                         fastSkipState = fastSkipState,
                         // 只有播放中才响应长按加速（暂停/播放结束/出错时不响应），
@@ -951,7 +1037,7 @@ fun BiliVideoScaffold(
                 if (!inPictureInPicture) {
                     cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.gesture.GestureLock(
                         isLocked = isLocked,
-                        onClick = { isLocked = !isLocked },
+                        onClick = { playerState.setGestureLocked(!isLocked) },
                     )
                 }
             },

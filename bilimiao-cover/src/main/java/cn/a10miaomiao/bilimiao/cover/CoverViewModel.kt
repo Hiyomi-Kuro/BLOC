@@ -22,6 +22,7 @@ import com.a10miaomiao.bilimiao.comm.network.MiaoHttp
 import com.a10miaomiao.bilimiao.comm.network.MiaoHttp.Companion.json
 import com.a10miaomiao.bilimiao.comm.utils.BiliUrlMatcher
 import com.a10miaomiao.bilimiao.comm.utils.UrlUtil
+import io.ktor.client.statement.request
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -98,8 +99,8 @@ class CoverViewModel(
     fun resolveUrl(url: String) = viewModelScope.launch(Dispatchers.IO) {
         try {
             val res = MiaoHttp(url).awaitCall()
-            val finalUrl = res.call.request.url.toString()
-            val urlInfo = BiliUrlMatcher.findIDByUrl(finalUrl)
+            val url = res.request.url.toString()
+            val urlInfo = BiliUrlMatcher.findIDByUrl(url)
             type = urlInfo[0].uppercase()
             id = urlInfo[1]
             withContext(Dispatchers.Main) {

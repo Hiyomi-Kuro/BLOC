@@ -17,12 +17,6 @@ tasks.named("jar") {
     enabled = false
 }
 
-sourceSets {
-    main {
-        proto.srcDir("src/main/proto")
-    }
-}
-
 dependencies {
     // 提供 google/protobuf/*.proto（any/empty/timestamp 等）的 include 源
     protobuf("com.google.protobuf:protobuf-java:4.28.0")

@@ -5,6 +5,7 @@ package cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.gesture
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,12 +18,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.systemGesturesPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -32,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,22 +48,25 @@ import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.ControllerV
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.GestureFamily
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.PlayerControllerState
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.progress.PlayerProgressSliderState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import cn.a10miaomiao.bilimiao.compose.components.player.videoplayer.gesture.SwipeSeekerState.Companion.swipeToSeek
 
 val VIDEO_GESTURE_MOUSE_MOVE_SHOW_CONTROLLER_DURATION = 3.seconds
 val VIDEO_GESTURE_TOUCH_SHOW_CONTROLLER_DURATION = 3.seconds
+private const val DOUBLE_TAP_TIMEOUT_MS = 300L
 
 /**
- * 手势区域距屏幕顶部的边距.
+ * 手势区域距屏幕边缘的最小边距.
  *
- * 全屏沉浸时状态栏被隐藏, 顶部这一条不接管手势(含水平快进), 系统的「从顶部边缘下滑
- * 唤出状态栏」才能第一次就生效; 否则下滑只会调到亮度/音量或触发临时的快进预览.
+ * 统一与 [WindowInsets.systemGestures] 取并集（每边至少 24dp），
+ * 避免全屏沉浸或手势导航下边缘手势（顶部下滑唤出状态栏、左右侧滑返回、底部上滑等）被播放器手势层拦截。
  */
-private val GESTURE_AREA_TOP_INSET = 24.dp
+private val GESTURE_AREA_MIN_INSET = 24.dp
 
 /**
  * 条件性地应用 Modifier, 替代原 animeko 的 `ifThen`.
@@ -187,10 +196,12 @@ fun PlayerGestureHost(
     onTogglePauseResume: () -> Unit = {},
     onToggleFullscreen: () -> Unit = {},
     onExitFullscreen: () -> Unit = {},
+    onTapPlayer: (() -> Boolean)? = null,
     fastSkipEnabled: Boolean = true,
     keyboardShortcuts: PlayerKeyboardShortcutCallbacks? = null,
 ) {
     val onTogglePauseResumeState by rememberUpdatedState(onTogglePauseResume)
+    val onTapPlayerState by rememberUpdatedState(onTapPlayer)
     // 手势层是键盘快捷键的宿主节点, 由它自己请求并持有焦点 (不再依赖点击时的隐式聚焦)
     val gestureFocusRequester = remember { FocusRequester() }
 
@@ -231,8 +242,9 @@ fun PlayerGestureHost(
             modifier.testTag("VideoGestureHost")
         }
 
+        var autoHideResetKey by remember { mutableIntStateOf(0) }
         if (family.autoHideController) {
-            LaunchedEffect(controllerState.visibility, controllerState.alwaysOn) {
+            LaunchedEffect(controllerState.visibility, controllerState.alwaysOn, autoHideResetKey) {
                 if (controllerState.alwaysOn) return@LaunchedEffect
                 if (controllerState.visibility.bottomBar) {
                     delay(VIDEO_GESTURE_TOUCH_SHOW_CONTROLLER_DURATION)
@@ -256,20 +268,80 @@ fun PlayerGestureHost(
             }
         }
 
+        val onToggleFullscreenState by rememberUpdatedState(onToggleFullscreen)
+        val tapScope = rememberCoroutineScope()
+
         @Composable
-        fun Modifier.combineClickableWithFamilyGesture() = this then
-                combinedClickable(
+        fun Modifier.combineClickableWithFamilyGesture() =
+            if (family.clickToToggleController && !family.clickToPauseResume) {
+                // 触摸模式：
+                // - 隐藏时：首击立即显示控制器（状态栏同步显示）；双击执行播放/暂停并保持显示，不闪烁
+                // - 显示时：首击延迟 200ms 确认非双击后再隐藏控制器；双击取消隐藏并执行播放/暂停
+                this.pointerInput(family, controllerState) {
+                    var lastTapMark: TimeSource.Monotonic.ValueTimeMark? = null
+                    var lastTapOffset = Offset.Zero
+                    var pendingHideJob: Job? = null
+                    val maxDoubleTapSlopPx = 100.dp.toPx()
+
+                    detectTapGestures(
+                        onTap = { offset ->
+                            // 点击画面时显式把焦点交回手势层, 快捷键随后生效
+                            runCatching { gestureFocusRequester.requestFocus() }
+                            if (onTapPlayerState?.invoke() == true) {
+                                return@detectTapGestures
+                            }
+                            val previousMark = lastTapMark
+                            val isDoubleTap = previousMark != null &&
+                                previousMark.elapsedNow().inWholeMilliseconds <= DOUBLE_TAP_TIMEOUT_MS &&
+                                (offset - lastTapOffset).getDistance() <= maxDoubleTapSlopPx
+                            if (isDoubleTap && (family.doubleClickToPauseResume || family.doubleClickToFullscreen)) {
+                                pendingHideJob?.cancel()
+                                pendingHideJob = null
+                                lastTapMark = null
+                                controllerState.toggleFullVisible(true)
+                                autoHideResetKey++
+                                if (family.doubleClickToFullscreen) {
+                                    onToggleFullscreenState()
+                                }
+                                if (family.doubleClickToPauseResume) {
+                                    onTogglePauseResumeState()
+                                }
+                            } else {
+                                lastTapMark = TimeSource.Monotonic.markNow()
+                                lastTapOffset = offset
+                                val isControllerVisible =
+                                    controllerState.visibility.topBar || controllerState.visibility.bottomBar
+                                if (!isControllerVisible) {
+                                    pendingHideJob?.cancel()
+                                    pendingHideJob = null
+                                    controllerState.toggleFullVisible(true)
+                                } else {
+                                    pendingHideJob?.cancel()
+                                    pendingHideJob = tapScope.launch {
+                                        delay(DOUBLE_TAP_TIMEOUT_MS)
+                                        pendingHideJob = null
+                                        controllerState.toggleFullVisible(false)
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            } else {
+                this then combinedClickable(
                     remember { MutableInteractionSource() },
                     indication = null,
                     onClick = remember(family) {
                         {
                             // 点击画面时显式把焦点交回手势层, 快捷键随后生效
                             runCatching { gestureFocusRequester.requestFocus() }
-                            if (family.clickToPauseResume) {
-                                onTogglePauseResumeState()
-                            }
-                            if (family.clickToToggleController) {
-                                controllerState.toggleFullVisible()
+                            if (onTapPlayerState?.invoke() != true) {
+                                if (family.clickToPauseResume) {
+                                    onTogglePauseResumeState()
+                                }
+                                if (family.clickToToggleController) {
+                                    controllerState.toggleFullVisible()
+                                }
                             }
                         }
                     },
@@ -285,13 +357,22 @@ fun PlayerGestureHost(
                         }
                     },
                 )
+            }
 
         // 替代原 animeko 的 rememberUiMonoTasker (鼠标移动延迟隐藏)
         val mouseMoveScope = rememberCoroutineScope()
+        val gestureSafeInsets = WindowInsets.systemGestures.union(
+            WindowInsets(
+                left = GESTURE_AREA_MIN_INSET,
+                top = GESTURE_AREA_MIN_INSET,
+                right = GESTURE_AREA_MIN_INSET,
+                bottom = GESTURE_AREA_MIN_INSET,
+            ),
+        )
         Box(
             gestureModifier
-                // 顶部 24dp 不接管任何手势, 交给系统的「从顶部边缘下滑唤出状态栏」
-                .padding(top = GESTURE_AREA_TOP_INSET)
+                // 统一避开系统手势区域且每边至少留出 24dp，交给系统边缘手势
+                .windowInsetsPadding(gestureSafeInsets)
                 .combineClickableWithFamilyGesture()
                 .thenIf(family.swipeToSeek && enableSwipeToSeek) {
                     val swipeSeekInteraction = rememberSwipeSeekInteraction(
@@ -366,14 +447,6 @@ fun PlayerGestureHost(
         ) {
             Row(
                 Modifier.matchParentSize()
-                    .thenIf(
-                        family.swipeLhsForBrightness ||
-                                family.swipeRhsForVolume ||
-                                family.swipeMidForFullscreen ||
-                                family.longPressForFastSkip,
-                    ) {
-                        systemGesturesPadding()
-                    }
                     .thenIf(family.longPressForFastSkip && fastSkipEnabled) {
                         fastSkipState?.let {
                             longPressFastSkip(it, SkipDirection.FORWARD)
@@ -425,7 +498,7 @@ fun PlayerGestureHost(
                                 Orientation.Vertical,
                                 indicatorState,
                                 enabled = !seekerState.isSeeking && !adjustingForwardOrBackward,
-                                step = 0.05f,
+                                step = 0.01f,
                                 setup = {
                                     indicatorState.state = GestureIndicatorState.State.VOLUME
                                 },

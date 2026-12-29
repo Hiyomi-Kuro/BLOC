@@ -115,6 +115,7 @@ import cn.a10miaomiao.bilimiao.compose.pages.playlist.PlayListPage
 import cn.a10miaomiao.bilimiao.compose.pages.ai.AiRecommendPage
 import cn.a10miaomiao.bilimiao.compose.pages.ai.AiSearchPage
 import cn.a10miaomiao.bilimiao.compose.pages.knowledge.KnowledgeHomePage
+import cn.a10miaomiao.bilimiao.compose.pages.setting.AutoStopTimerPage
 import cn.a10miaomiao.bilimiao.compose.pages.setting.SettingPage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserBangumiPage
 import cn.a10miaomiao.bilimiao.compose.pages.user.UserFavouritePage
@@ -178,6 +179,7 @@ private fun StartIndexList(
     val userState by userStore.stateFlow.collectAsState()
     val playerStore by rememberInstance<PlayerStore>()
     val playerState by playerStore.stateFlow.collectAsState()
+    val autoStopTimer by playerStore.autoStopTimerFlow.collectAsState()
     val playerDelegate by rememberInstance<BasePlayerDelegate>()
     val pageNavigation = localPageNavigation()
 
@@ -221,6 +223,7 @@ private fun StartIndexList(
                     aid = playerState.aid,
                     title = playerState.title,
                     cover = playerState.cover,
+                    autoStopTimer = autoStopTimer,
                     onClick = {
                         if (playerState.type === "video") {
                             pageNavigation.navigate(
@@ -244,6 +247,10 @@ private fun StartIndexList(
                     },
                     onPlayListClick = {
                         pageNavigation.navigate(PlayListPage())
+                        closeDrawer()
+                    },
+                    onAutoStopTimerClick = {
+                        pageNavigation.navigate(AutoStopTimerPage())
                         closeDrawer()
                     },
                     onCloseClick = playerDelegate::closePlayer,
